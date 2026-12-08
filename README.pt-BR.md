@@ -39,10 +39,6 @@ cargo test
 sh build-dmg.sh
 ```
 
-## Créditos
-
-Inspirado no [Mac Mouse Fix](https://github.com/noah-nuebling/mac-mouse-fix), de Noah Nuebling, cujo comportamento de rolagem este projeto estudou e segue. Projeto independente, sem afiliação. Se quiser um app maduro, apoie o original.
-
 ## Licença
 
 [MIT](LICENSE)

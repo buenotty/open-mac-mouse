@@ -79,10 +79,6 @@ No telemetry, no analytics, no account. The only network request is the optional
 
 Young project, developed on recent macOS on Apple Silicon; there is no Intel build yet. Back and Forward are sent as ⌘[ and ⌘], and moving between Spaces uses the default ⌃← and ⌃→ shortcuts. Bug reports with your mouse model and macOS version are very welcome.
 
-## Credits
-
-Inspired by [Mac Mouse Fix](https://github.com/noah-nuebling/mac-mouse-fix) by Noah Nuebling, whose scrolling behaviour this project studied and takes after. This is an independent project, not affiliated with or endorsed by its author. If you want a mature, polished app, go support the original.
-
 ## License
 
 [MIT](LICENSE)

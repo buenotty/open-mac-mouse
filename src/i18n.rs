@@ -102,5 +102,4 @@ const PT: &[(&str, &str)] = &[
     ("No app profiles yet.", "Nenhum perfil de app ainda."),
     ("Version", "Versão"),
     ("Free and open source.", "Gratuito e de código aberto."),
-    ("Inspired by Mac Mouse Fix by Noah Nuebling. Not affiliated.", "Inspirado no Mac Mouse Fix, de Noah Nuebling. Sem afiliação."),
 ];

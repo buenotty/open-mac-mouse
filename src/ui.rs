@@ -304,8 +304,6 @@ impl App {
             ui.add_space(10.0);
             ui.label(tr("Free and open source."));
             ui.hyperlink_to("github.com/buenotty/open-mac-mouse", "https://github.com/buenotty/open-mac-mouse");
-            ui.add_space(8.0);
-            ui.weak(tr("Inspired by Mac Mouse Fix by Noah Nuebling. Not affiliated."));
         });
     }
 }
