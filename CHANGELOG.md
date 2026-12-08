@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2
+
+- New scrolling model: exponential speed slider and ease-out glide. Scrolling feels different.
+
 ## 0.3.1
 
 - Simplified the About screen and README.
