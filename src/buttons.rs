@@ -152,7 +152,7 @@ pub fn dragged(button: u8, dx: f64, dy: f64) -> bool {
             Some("Scroll & Navigate") => {
                 if p.used || p.moved.0.abs().max(p.moved.1.abs()) > 4.0 {
                     p.used = true;
-                    system::scroll(dy as i32, dx as i32, None);
+                    system::scroll(dy as i32, dx as i32);
                 }
             }
             Some("Spaces & Mission Control") if !p.used => {

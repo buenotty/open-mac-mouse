@@ -5,6 +5,7 @@
 - New native SwiftUI settings window with a Golden Gate look.
 - Features and gestures have new names. Saved settings are kept.
 - Requires macOS 14 or newer.
+- Fixed scrolling past the top or bottom of a view. The trackpad imitation option that caused it was removed.
 
 ## 0.3.2
 

@@ -47,7 +47,6 @@ pub struct Config {
     pub speed_level: f32, // 0 ..= 100
     pub system_speed: bool,
     pub reverse_direction: bool,
-    pub trackpad_simulation: bool,
     pub precise: bool,
     pub mod_horizontal: usize,
     pub mod_swift: usize,
@@ -99,7 +98,6 @@ impl Default for Config {
             speed_level: 50.0,
             system_speed: false,
             reverse_direction: true,
-            trackpad_simulation: true,
             precise: false,
             mod_horizontal: 0,
             mod_swift: 1,

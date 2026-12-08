@@ -168,7 +168,7 @@ fn on_wheel(event: Ptr, cfg: &Config) -> bool {
     }
     let (v, h) = (v * k, h * k);
     match glide_time(cfg.smoothness) {
-        None => system::scroll(v.round() as i32, h.round() as i32, None),
+        None => system::scroll(v.round() as i32, h.round() as i32),
         Some(_) => {
             if v != 0.0 {
                 add_distance(0, v);
@@ -231,13 +231,9 @@ fn glide_step(a: &mut Axis, dt: f64, tau: f64) -> i32 {
 
 fn animate() {
     let mut last = Instant::now();
-    let mut gesture = false; // a "began" was sent and still needs its "ended"
     loop {
         // Runs all day: sleep until a wheel tick instead of waking 125 times a second.
         if AXES.lock().unwrap().iter().all(|a| a.left == 0.0) {
-            if std::mem::take(&mut gesture) {
-                system::scroll(0, 0, Some(4));
-            }
             std::thread::park();
             last = Instant::now();
             continue;
@@ -245,8 +241,8 @@ fn animate() {
         std::thread::sleep(Duration::from_millis(8));
         let dt = last.elapsed().as_secs_f64();
         last = Instant::now();
-        let config = CFG.lock().unwrap().as_ref().map(|c| (glide_time(c.smoothness), c.trackpad_simulation));
-        let Some((Some(tau), trackpad)) = config else {
+        let config = CFG.lock().unwrap().as_ref().and_then(|c| glide_time(c.smoothness));
+        let Some(tau) = config else {
             *AXES.lock().unwrap() = [Axis::NEW; 2];
             continue;
         };
@@ -254,11 +250,8 @@ fn animate() {
         for (a, o) in AXES.lock().unwrap().iter_mut().zip(out.iter_mut()) {
             *o = glide_step(a, dt, tau);
         }
-        if out == [0, 0] {
-            continue;
-        }
-        let phase = trackpad.then(|| if std::mem::replace(&mut gesture, true) { 2 } else { 1 });
-        system::scroll(out[0], out[1], phase);
+        // Plain pixel events on purpose: faking trackpad phases let views stretch past their limits.
+        system::scroll(out[0], out[1]);
     }
 }
 

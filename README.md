@@ -24,7 +24,7 @@ On macOS a normal mouse wheel jumps line by line and the side buttons mostly do 
 
 ## Features
 
-- **Fluid wheel** with 0–100 sliders for Glide and Reach, optionally delivered as a trackpad swipe
+- **Fluid wheel** with 0–100 sliders for Glide and Reach
 - **Flip wheel direction** for the mouse only; your trackpad is left alone
 - **Button gestures**: tap, double tap, long press, press + move and press + wheel
 - **Actions**: Back, Forward, Mission Control, desktops, App Launcher, Magnify and more

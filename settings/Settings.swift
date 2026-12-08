@@ -32,7 +32,6 @@ struct Config: Codable, Equatable {
     var speed_level = 50.0
     var system_speed = false
     var reverse_direction = true
-    var trackpad_simulation = true
     var precise = false
     var mod_horizontal = 0
     var mod_swift = 1
@@ -395,8 +394,6 @@ struct Wheel: View {
         Card {
             Row(title: s.t("Flip wheel direction"), note: s.t("Mouse only; your trackpad stays as it is"), on: $s.cfg.reverse_direction)
             Divider()
-            Row(title: s.t("Touch feel"), note: s.t("Apps see the glide as a trackpad swipe"), on: $s.cfg.trackpad_simulation)
-            Divider()
             Row(title: s.t("Fine steps"), note: s.t("Short, exact movement on every notch"), on: $s.cfg.precise)
         }
         Card(title: s.t("Key + wheel")) {
@@ -584,6 +581,7 @@ struct Root: View {
                     .frame(maxWidth: 680)
                     .frame(maxWidth: .infinity)
                 }
+                .scrollBounceBehavior(.basedOnSize)
             }
         }
         .tint(.bridge)
@@ -633,7 +631,6 @@ let portugueseText: [String: String] = [
     "Request access": "Pedir acesso", "Open System Settings": "Abrir Ajustes do Sistema",
     "Motion": "Movimento", "Glide": "Deslize", "Reach": "Alcance", "Off": "Desligado", "Follow the macOS reach": "Usar o alcance do macOS",
     "Flip wheel direction": "Inverter a roda", "Mouse only; your trackpad stays as it is": "Só no mouse; o trackpad fica como está",
-    "Touch feel": "Toque de trackpad", "Apps see the glide as a trackpad swipe": "Os apps recebem o deslize como gesto de trackpad",
     "Fine steps": "Passo fino", "Short, exact movement on every notch": "Movimento curto e exato a cada clique da roda",
     "Key + wheel": "Tecla + roda", "Sideways": "De lado", "Turbo": "Turbo", "Magnify": "Lupa",
     "Button": "Botão", "Wheel button": "Botão da roda", "Side": "Lateral", "Nothing": "Nada",

@@ -47,7 +47,6 @@ extern "C" {
 /// Marks our own events so the tap lets them through.
 pub const MARK: i64 = 0x4F4D_4D31;
 const F_USER_DATA: u32 = 42;
-const F_SCROLL_PHASE: u32 = 99;
 
 pub const SHIFT: u64 = 0x2_0000;
 pub const CONTROL: u64 = 0x4_0000;
@@ -97,9 +96,9 @@ pub fn click(button: u32) {
     }
 }
 
-/// Pixel scroll. `phase` makes it look like a trackpad gesture: 1 began, 2 changed, 4 ended.
-pub fn scroll(v: i32, h: i32, phase: Option<i64>) {
-    if v == 0 && h == 0 && phase != Some(4) {
+/// Pixel scroll.
+pub fn scroll(v: i32, h: i32) {
+    if v == 0 && h == 0 {
         return;
     }
     unsafe {
@@ -108,9 +107,6 @@ pub fn scroll(v: i32, h: i32, phase: Option<i64>) {
             return;
         }
         CGEventSetFlags(e, 0);
-        if let Some(p) = phase {
-            CGEventSetIntegerValueField(e, F_SCROLL_PHASE, p);
-        }
         post(e);
     }
 }
