@@ -44,6 +44,16 @@ extern "C" {
     static kCFRunLoopCommonModes: *const c_void;
 }
 
+extern "C" {
+    fn pthread_set_qos_class_self_np(class: u32, priority: i32) -> i32;
+}
+
+// Wheel input and the glide must not wait behind background work, or the scroll hitches.
+fn interactive_thread() {
+    const QOS_CLASS_USER_INTERACTIVE: u32 = 0x21;
+    unsafe { pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0) };
+}
+
 const OTHER_DOWN: u32 = 25;
 const OTHER_UP: u32 = 26;
 const OTHER_DRAGGED: u32 = 27;
@@ -230,6 +240,7 @@ fn glide_step(a: &mut Axis, dt: f64, tau: f64) -> i32 {
 }
 
 fn animate() {
+    interactive_thread();
     let mut last = Instant::now();
     loop {
         // Runs all day: sleep until a wheel tick instead of waking 125 times a second.
@@ -270,6 +281,7 @@ pub fn start() {
                 continue;
             }
             TAP.store(tap, Ordering::Relaxed);
+            interactive_thread();
             let src = CFMachPortCreateRunLoopSource(std::ptr::null(), tap, 0);
             CFRunLoopAddSource(CFRunLoopGetCurrent(), src, kCFRunLoopCommonModes);
             CGEventTapEnable(tap, true);

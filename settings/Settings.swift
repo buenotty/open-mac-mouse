@@ -274,6 +274,12 @@ struct Home: View {
             }
         }
         if !s.trusted { Permission() }
+        // Run from the disk image: it dies on eject and the login item is never written.
+        if Bundle.main.bundlePath.hasPrefix("/Volumes/") || Bundle.main.bundlePath.contains("/AppTranslocation/") {
+            Card(title: s.t("Move it to Applications")) {
+                Text(s.t("It is running from the disk image, so it stops when the disk is ejected and cannot start with the Mac. Quit it, drag it to Applications and open it from there."))
+            }
+        }
         if let v = s.newer {
             Card {
                 HStack {
@@ -625,6 +631,8 @@ let portugueseText: [String: String] = [
     "Look for updates": "Buscar atualizações", "Asks GitHub when this window opens": "Consulta o GitHub ao abrir a janela",
     "Language": "Idioma", "Automatic": "Automático",
     "One permission to go": "Falta uma permissão",
+    "Move it to Applications": "Mova para Aplicativos",
+    "It is running from the disk image, so it stops when the disk is ejected and cannot start with the Mac. Quit it, drag it to Applications and open it from there.": "Ele está rodando de dentro do DMG: para quando o disco é ejetado e não inicia com o Mac. Encerre, arraste para Aplicativos e abra de lá.",
     "macOS needs your OK before an app can change the mouse. Turn Open Mac Mouse on under Privacy & Security > Accessibility.":
         "O macOS precisa da sua autorização para um app alterar o mouse. Ligue o Open Mac Mouse em Privacidade e Segurança > Acessibilidade.",
     "Stuck after an update? Remove it from that list and add it again.": "Travou depois de atualizar? Remova da lista e adicione de novo.",

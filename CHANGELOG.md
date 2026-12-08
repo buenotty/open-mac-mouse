@@ -6,6 +6,8 @@
 - Features and gestures have new names. Saved settings are kept.
 - Requires macOS 14 or newer.
 - Fixed scrolling past the top or bottom of a view. The trackpad imitation option that caused it was removed.
+- Smoother glide: the app no longer naps in the background, and wheel handling runs at the highest priority.
+- Warns when the app runs from the disk image, where it cannot start with the Mac.
 
 ## 0.3.2
 

@@ -32,6 +32,7 @@ cat > "$app/Contents/Info.plist" <<EOF
     <key>CFBundleExecutable</key><string>open_mac_mouse</string>
     <key>CFBundleIconFile</key><string>icon</string>
     <key>LSUIElement</key><true/>
+    <key>LSAppNapIsDisabled</key><true/>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>$version</string>
