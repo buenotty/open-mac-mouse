@@ -9,20 +9,22 @@ Gratuito, de código aberto, escrito em Rust.
 
 [Baixar](https://github.com/buenotty/open-mac-mouse/releases/latest) · [English](README.md)
 
-<img src="docs/scrolling-pt.png" width="49%" alt="Ajustes de rolagem"> <img src="docs/buttons-pt.png" width="49%" alt="Ajustes de botões">
+<img src="docs/wheel-pt.jpg" width="49%" alt="Página Roda"> <img src="docs/gestures-pt.jpg" width="49%" alt="Página Gestos">
 
 </div>
 
 ## Recursos
 
-- Rolagem suave com barras de 0 a 100 para suavidade e velocidade
-- Inversão da direção só no mouse; o trackpad não muda
-- Botões laterais e do meio: clique, clique duplo, segurar, arrastar e rolar segurando
-- Voltar, Avançar, Mission Control, mesas, Mostrar a Mesa, Apps, zoom
-- Velocidade do ponteiro e opção de desligar a aceleração
-- Perfis por app
-- Roda em segundo plano e inicia com o sistema
+- Roda fluida, com barras de 0 a 100 para Deslize e Alcance
+- Inverter a roda só no mouse; o trackpad não muda
+- Gestos dos botões: toque, toque duplo, pressão longa, pressionar + mover e pressionar + roda
+- Voltar, Avançar, Mission Control, mesas, Lançador de apps, Lupa
+- Velocidade própria do cursor e movimento puro, sem aceleração
+- Regras por app
+- Roda em segundo plano e inicia com o Mac
 - Interface em português e inglês
+
+Requer macOS 14 ou mais novo, em Apple Silicon.
 
 ## Instalação
 

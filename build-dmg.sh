@@ -15,6 +15,8 @@ rm -rf dist/dmg dist/icon.iconset
 app="dist/dmg/$name.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" dist/icon.iconset
 cp target/release/open_mac_mouse "$app/Contents/MacOS/"
+swiftc -O -swift-version 5 -parse-as-library -target "$(uname -m)-apple-macos14.0" \
+    -file-prefix-map "$PWD=." settings/Settings.swift -o "$app/Contents/MacOS/OpenMacMouseSettings"
 for size in 16 32 128 256 512; do
     sips -z $size $size icon.png --out "dist/icon.iconset/icon_${size}x$size.png" >/dev/null
     sips -z $((size * 2)) $((size * 2)) icon.png --out "dist/icon.iconset/icon_${size}x$size@2x.png" >/dev/null
@@ -30,7 +32,7 @@ cat > "$app/Contents/Info.plist" <<EOF
     <key>CFBundleExecutable</key><string>open_mac_mouse</string>
     <key>CFBundleIconFile</key><string>icon</string>
     <key>LSUIElement</key><true/>
-    <key>LSMinimumSystemVersion</key><string>11.0</string>
+    <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>$version</string>
     <key>CFBundleVersion</key><string>$version</string>
@@ -39,6 +41,7 @@ cat > "$app/Contents/Info.plist" <<EOF
 </plist>
 EOF
 # Hardened runtime: no library injection into a process that holds Accessibility access.
+codesign --force --options runtime --sign - "$app/Contents/MacOS/OpenMacMouseSettings"
 codesign --force --options runtime --sign - "$app"
 codesign --verify --strict "$app"
 

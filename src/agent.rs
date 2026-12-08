@@ -142,8 +142,14 @@ impl Delegate {
                 return;
             }
         }
-        *slot = std::env::current_exe().and_then(|e| Command::new(e).arg("--settings").spawn()).ok();
+        *slot = spawn_settings();
     }
+}
+
+// The window program sits next to this one inside the app bundle.
+fn spawn_settings() -> Option<Child> {
+    let program = std::env::current_exe().ok()?.with_file_name("OpenMacMouseSettings");
+    Command::new(&program).spawn().map_err(|e| eprintln!("could not open {}: {e}", program.display())).ok()
 }
 
 fn plist(exe: &str) -> String {
@@ -199,9 +205,7 @@ pub fn run(background: bool) {
     let lock = std::fs::File::create(&lock_path);
     if !lock.as_ref().is_ok_and(|f| f.try_lock().is_ok()) {
         if !background {
-            if let Ok(exe) = std::env::current_exe() {
-                let _ = Command::new(exe).arg("--settings").spawn();
-            }
+            spawn_settings();
         }
         return;
     }

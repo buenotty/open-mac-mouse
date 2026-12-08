@@ -1,5 +1,5 @@
 // System-wide wheel and button handling through a macOS event tap. Needs Accessibility access.
-use crate::system::{self, CFRelease, CGEventGetIntegerValueField, Ptr, MARK};
+use crate::system::{self, CGEventGetIntegerValueField, Ptr, MARK};
 use crate::{buttons, Config};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicPtr, Ordering};
@@ -41,12 +41,6 @@ extern "C" {
     fn CFRunLoopAddSource(rl: Ptr, src: Ptr, mode: *const c_void);
     fn CFRunLoopRun();
     fn AXIsProcessTrusted() -> bool;
-    fn AXIsProcessTrustedWithOptions(options: *const c_void) -> bool;
-    fn CFDictionaryCreate(alloc: *const c_void, keys: *const *const c_void, values: *const *const c_void, n: isize, key_cb: *const c_void, value_cb: *const c_void) -> *const c_void;
-    static kAXTrustedCheckOptionPrompt: *const c_void;
-    static kCFBooleanTrue: *const c_void;
-    static kCFTypeDictionaryKeyCallBacks: [u8; 0];
-    static kCFTypeDictionaryValueCallBacks: [u8; 0];
     static kCFRunLoopCommonModes: *const c_void;
 }
 
@@ -75,26 +69,6 @@ pub fn is_trusted() -> bool {
 /// The tap exists but the permission was taken away.
 pub fn lost_permission() -> bool {
     !TAP.load(Ordering::Relaxed).is_null() && !is_trusted()
-}
-
-// Shows the macOS permission window and adds this app to the Accessibility list.
-pub fn ask_permission() {
-    unsafe {
-        let keys = [kAXTrustedCheckOptionPrompt];
-        let values = [kCFBooleanTrue];
-        let opts = CFDictionaryCreate(
-            std::ptr::null(),
-            keys.as_ptr(),
-            values.as_ptr(),
-            1,
-            kCFTypeDictionaryKeyCallBacks.as_ptr() as *const c_void,
-            kCFTypeDictionaryValueCallBacks.as_ptr() as *const c_void,
-        );
-        if !opts.is_null() {
-            AXIsProcessTrustedWithOptions(opts);
-            CFRelease(opts);
-        }
-    }
 }
 
 // Tuned by hand. A pause longer than SPIN_GAP starts a new spin.

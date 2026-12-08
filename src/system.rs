@@ -1,4 +1,4 @@
-// Thin wrappers over macOS: synthetic events, keyboard layout, pointer speed, updates.
+// Thin wrappers over macOS: synthetic events, keyboard layout, pointer speed.
 use objc2_foundation::{NSNumber, NSString, NSUserDefaults};
 use std::ffi::c_void;
 use std::process::{Command, Stdio};
@@ -25,7 +25,7 @@ extern "C" {
     fn CGEventCreateScrollWheelEvent2(src: Ptr, units: u32, count: u32, w1: i32, w2: i32, w3: i32) -> Ptr;
     fn CGEventSetFlags(e: Ptr, flags: u64);
     fn CGEventPost(tap: u32, e: Ptr);
-    pub fn CFRelease(p: *const c_void);
+    fn CFRelease(p: *const c_void);
     fn CFDataGetBytePtr(data: Ptr) -> *const u8;
 }
 
@@ -205,40 +205,9 @@ pub fn set_pointer_speed(speed: Option<f64>) -> bool {
     }
 }
 
-pub const RELEASES_URL: &str = "https://github.com/buenotty/open-mac-mouse/releases/latest";
-
-fn version_numbers(v: &str) -> Option<Vec<u32>> {
-    v.trim_start_matches('v').split('.').map(|p| p.parse().ok()).collect()
-}
-
-fn is_newer(candidate: &str, current: &str) -> bool {
-    matches!((version_numbers(candidate), version_numbers(current)), (Some(a), Some(b)) if a > b)
-}
-
-/// The newer release's version, if there is one. Blocks; call off the UI thread.
-pub fn newer_release() -> Option<String> {
-    let out = Command::new("/usr/bin/curl")
-        .args(["-q", "-fsS", "--proto", "=https", "--max-time", "8", "--max-filesize", "1000000", "-A", "open-mac-mouse"])
-        .arg("https://api.github.com/repos/buenotty/open-mac-mouse/releases/latest")
-        .output()
-        .ok()
-        .filter(|o| o.status.success())?;
-    let json: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
-    let tag = json["tag_name"].as_str()?;
-    // The tag is only shown after it parsed as numbers; the link opened is always RELEASES_URL.
-    is_newer(tag, env!("CARGO_PKG_VERSION")).then(|| tag.trim_start_matches('v').to_string())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn versions_compare_as_numbers() {
-        assert!(is_newer("v0.10.0", "0.9.9"));
-        assert!(!is_newer("v0.3.0", "0.3.0"));
-        assert!(!is_newer("evil; rm -rf", "0.3.0"));
-    }
 
     // Writes the value the system already has, so nothing changes for whoever runs the tests.
     #[test]

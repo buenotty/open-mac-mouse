@@ -5,7 +5,7 @@
 # Open Mac Mouse
 
 **Smooth scrolling and useful side buttons for any mouse on macOS.**
-Free, open source, written in Rust.
+Free, open source, written in Rust and SwiftUI.
 
 [![CI](https://github.com/buenotty/open-mac-mouse/actions/workflows/ci.yml/badge.svg)](https://github.com/buenotty/open-mac-mouse/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/buenotty/open-mac-mouse)](https://github.com/buenotty/open-mac-mouse/releases/latest)
@@ -14,7 +14,7 @@ Free, open source, written in Rust.
 
 [Download](https://github.com/buenotty/open-mac-mouse/releases/latest) · [Português](README.pt-BR.md)
 
-<img src="docs/scrolling.png" width="49%" alt="Scrolling settings"> <img src="docs/buttons.png" width="49%" alt="Button settings">
+<img src="docs/wheel.jpg" width="49%" alt="Wheel page"> <img src="docs/gestures.jpg" width="49%" alt="Gestures page">
 
 </div>
 
@@ -24,18 +24,18 @@ On macOS a normal mouse wheel jumps line by line and the side buttons mostly do 
 
 ## Features
 
-- **Smooth scrolling** with 0–100 sliders for smoothness and speed, optionally sent as trackpad gestures
-- **Reverse direction** for the mouse only; your trackpad is left alone
-- **Side and middle buttons**: click, double click, hold, drag and scroll-while-held
-- **Actions**: Back, Forward, Mission Control, Spaces, Show Desktop, Apps, zoom and more
-- **Keyboard modifiers** for horizontal, swift, precise scrolling and zoom
-- **Pointer speed** and optional acceleration off
-- **Per-app profiles**, for games and other apps that want raw input
-- **Runs in the background** and starts at login
+- **Fluid wheel** with 0–100 sliders for Glide and Reach, optionally delivered as a trackpad swipe
+- **Flip wheel direction** for the mouse only; your trackpad is left alone
+- **Button gestures**: tap, double tap, long press, press + move and press + wheel
+- **Actions**: Back, Forward, Mission Control, desktops, App Launcher, Magnify and more
+- **Key + wheel** for Sideways, Turbo, Fine steps and Magnify
+- **Custom cursor speed** and raw movement without acceleration
+- **Per App** rules, for games and other apps that want raw input
+- **Runs in the background** and starts with the Mac
 - **English and Portuguese**
 
 <div align="center">
-<img src="docs/general.png" width="49%" alt="General settings"> <img src="docs/pointer.png" width="49%" alt="Pointer settings">
+<img src="docs/cursor.jpg" width="49%" alt="Cursor page">
 </div>
 
 ## Install
@@ -46,11 +46,11 @@ On macOS a normal mouse wheel jumps line by line and the side buttons mostly do 
 
 After installing an update you may need to remove the app from the Accessibility list and add it again.
 
-To uninstall: turn off **Open at Login**, quit from the menu bar, and delete the app and `~/.config/open-mac-mouse`.
+To uninstall: turn off **Start with the Mac**, quit from the menu bar, and delete the app and `~/.config/open-mac-mouse`.
 
 ## Build from source
 
-Needs [Rust](https://rustup.rs) 1.89 or newer and the Xcode command line tools.
+Needs macOS 14 or newer, [Rust](https://rustup.rs) 1.89 or newer and the Xcode command line tools.
 
 ```bash
 git clone https://github.com/buenotty/open-mac-mouse.git
@@ -61,15 +61,15 @@ sh build-dmg.sh   # dist/OpenMacMouse-<version>-<arch>.dmg
 
 ## How it works
 
-One binary, two processes. The background agent owns a Core Graphics event tap and the menu bar icon. The settings window only edits `~/.config/open-mac-mouse/config.json`, which the agent picks up within half a second.
+Two small programs. The background agent owns a Core Graphics event tap and the menu bar icon. The settings window only edits `~/.config/open-mac-mouse/config.json`, which the agent picks up within half a second.
 
 | File | Role |
 |---|---|
 | `src/engine.rs` | Event tap and smooth-scroll animation |
 | `src/buttons.rs` | Click, hold, drag and scroll gestures |
-| `src/system.rs` | macOS calls: synthetic events, keyboard layout, pointer, updates |
+| `src/system.rs` | macOS calls: synthetic events, keyboard layout, pointer |
 | `src/agent.rs` | Background process, menu bar, login item |
-| `src/ui.rs` | Settings window ([egui](https://github.com/emilk/egui)) |
+| `settings/Settings.swift` | Settings window (SwiftUI) |
 
 ## Privacy and security
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0
+
+- New native SwiftUI settings window with a Golden Gate look.
+- Features and gestures have new names. Saved settings are kept.
+- Requires macOS 14 or newer.
+
 ## 0.3.2
 
 - New scrolling model: exponential speed slider and ease-out glide. Scrolling feels different.

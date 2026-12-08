@@ -1,10 +1,9 @@
-// Open Mac Mouse. One binary, two roles: the background agent (default) and the settings window.
+// Open Mac Mouse: the background agent. The settings window is a separate SwiftUI program (settings/).
 mod agent;
 mod buttons;
 mod engine;
 mod i18n;
 mod system;
-mod ui;
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -191,19 +190,8 @@ pub fn load() -> Config {
         .unwrap_or_default()
 }
 
-fn main() -> eframe::Result {
-    let args: Vec<String> = std::env::args().collect();
-    let value = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1).cloned());
-    let has = |flag: &str| args.iter().any(|a| a == flag);
-    if let Some(path) = value("--screenshot") {
-        let shot = ui::Shot { path, tab: value("--tab").unwrap_or_default(), language: value("--lang").unwrap_or_default() };
-        return ui::run(Some(shot));
-    }
-    if has("--settings") {
-        return ui::run(None);
-    }
-    agent::run(has("--background"));
-    Ok(())
+fn main() {
+    agent::run(std::env::args().any(|a| a == "--background"));
 }
 
 #[cfg(test)]
