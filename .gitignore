@@ -1,0 +1,7 @@
+/target
+/dist
+/shots
+.DS_Store
+# local research notes
+/MECHANICS.md
+/mechanics.json

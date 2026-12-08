@@ -1,0 +1,255 @@
+// Extra mouse buttons: click, double click, hold, drag and scroll-while-held.
+use crate::{system, Config, Remap};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+pub const CLICK_EFFECTS: [&str; 12] = [
+    "Back",
+    "Forward",
+    "Mission Control",
+    "Application Windows",
+    "Show Desktop",
+    "Apps",
+    "Move Left a Space",
+    "Move Right a Space",
+    "Look Up",
+    "Primary Click",
+    "Secondary Click",
+    "Middle Click",
+];
+pub const DRAG_EFFECTS: [&str; 2] = ["Spaces & Mission Control", "Scroll & Navigate"];
+pub const SCROLL_EFFECTS: [&str; 3] = ["Desktop & Apps", "Zoom In or Out", "Move Between Spaces"];
+
+pub fn effects_for(kind: &str) -> &'static [&'static str] {
+    match kind {
+        "drag" => &DRAG_EFFECTS,
+        "scroll" => &SCROLL_EFFECTS,
+        _ => &CLICK_EFFECTS,
+    }
+}
+
+const HOLD_AFTER: Duration = Duration::from_millis(400);
+const DOUBLE_WITHIN: Duration = Duration::from_millis(300);
+const DRAG_DISTANCE: f64 = 60.0;
+const SCROLL_REPEAT: Duration = Duration::from_millis(250);
+
+#[derive(Clone)]
+struct Press {
+    button: u8,
+    id: u64,
+    map: Vec<Remap>, // the remaps in force when the button went down
+    lock: bool,
+    moved: (f64, f64),
+    used: bool,
+}
+
+struct State {
+    held: Option<Press>,
+    waiting: Option<(u8, u64)>, // a first click that may turn into a double click
+    owned: u32,                 // buttons whose "down" we swallowed; their "up" must be swallowed too
+    next_id: u64,
+    last_scroll: Option<Instant>,
+}
+
+static STATE: Mutex<State> = Mutex::new(State { held: None, waiting: None, owned: 0, next_id: 0, last_scroll: None });
+
+fn find<'a>(map: &'a [Remap], kind: &str) -> Option<&'a str> {
+    map.iter().find(|m| m.kind == kind).map(|m| m.effect.as_str())
+}
+
+fn perform(effect: &str) {
+    const MISSION_CONTROL: &str = "/System/Applications/Mission Control.app/Contents/MacOS/Mission Control";
+    match effect {
+        "Back" => system::key(system::bracket_left(), system::COMMAND),
+        "Forward" => system::key(system::bracket_right(), system::COMMAND),
+        "Mission Control" => system::run(MISSION_CONTROL, &[]),
+        "Show Desktop" => system::run(MISSION_CONTROL, &["1"]),
+        "Application Windows" => system::run(MISSION_CONTROL, &["2"]),
+        "Apps" => {
+            let apps = ["/System/Applications/Apps.app", "/System/Applications/Launchpad.app"];
+            if let Some(app) = apps.iter().find(|p| std::path::Path::new(p).exists()) {
+                system::run("/usr/bin/open", &[app]);
+            }
+        }
+        "Move Left a Space" => system::key(123, system::CONTROL),
+        "Move Right a Space" => system::key(124, system::CONTROL),
+        "Look Up" => system::key(2, system::CONTROL | system::COMMAND),
+        "Primary Click" => system::click(0),
+        "Secondary Click" => system::click(1),
+        "Middle Click" => system::click(2),
+        _ => {}
+    }
+}
+
+fn after(delay: Duration, f: impl FnOnce() + Send + 'static) {
+    std::thread::spawn(move || {
+        std::thread::sleep(delay);
+        f();
+    });
+}
+
+/// Returns true when the event must not reach the app.
+pub fn down(button: u8, cfg: &Config) -> bool {
+    if !cfg.enabled || !cfg.buttons_on || !(3..=31).contains(&button) {
+        return false;
+    }
+    let map: Vec<Remap> = cfg.remaps.iter().filter(|m| m.button == button).cloned().collect();
+    if map.is_empty() {
+        return false;
+    }
+    let mut s = STATE.lock().unwrap();
+    s.owned |= 1 << button;
+    s.next_id += 1;
+    let id = s.next_id;
+    let mut press = Press { button, id, map, lock: cfg.lock_pointer_during_drag, moved: (0.0, 0.0), used: false };
+    if s.waiting.is_some_and(|(b, _)| b == button) {
+        s.waiting = None;
+        if let Some(effect) = find(&press.map, "double") {
+            perform(effect);
+            press.used = true;
+        }
+    }
+    if press.lock && find(&press.map, "drag").is_some() {
+        unsafe { system::CGAssociateMouseAndMouseCursorPosition(0) };
+    }
+    if !press.used && find(&press.map, "hold").is_some() {
+        after(HOLD_AFTER, move || {
+            let mut s = STATE.lock().unwrap();
+            if let Some(p) = s.held.as_mut().filter(|p| p.id == id && !p.used) {
+                p.used = true;
+                if let Some(effect) = find(&p.map, "hold") {
+                    perform(effect);
+                }
+            }
+        });
+    }
+    s.held = Some(press);
+    true
+}
+
+fn drag_direction((x, y): (f64, f64)) -> Option<&'static str> {
+    if x.abs().max(y.abs()) < DRAG_DISTANCE {
+        return None;
+    }
+    // Same directions as a three-finger swipe: dragging left reveals the Space on the right.
+    Some(if x.abs() > y.abs() {
+        if x < 0.0 { "Move Right a Space" } else { "Move Left a Space" }
+    } else if y < 0.0 {
+        "Mission Control"
+    } else {
+        "Application Windows"
+    })
+}
+
+pub fn dragged(button: u8, dx: f64, dy: f64) -> bool {
+    let mut s = STATE.lock().unwrap();
+    if s.owned & (1 << button.min(31)) == 0 {
+        return false;
+    }
+    if let Some(p) = s.held.as_mut().filter(|p| p.button == button) {
+        p.moved = (p.moved.0 + dx, p.moved.1 + dy);
+        match find(&p.map, "drag") {
+            Some("Scroll & Navigate") => {
+                if p.used || p.moved.0.abs().max(p.moved.1.abs()) > 4.0 {
+                    p.used = true;
+                    system::scroll(dy as i32, dx as i32, None);
+                }
+            }
+            Some("Spaces & Mission Control") if !p.used => {
+                if let Some(effect) = drag_direction(p.moved) {
+                    p.used = true;
+                    perform(effect);
+                }
+            }
+            _ => {}
+        }
+    }
+    true
+}
+
+/// Wheel turned while a remapped button is held. `ticks` > 0 is wheel up.
+pub fn wheel(ticks: f64) -> bool {
+    let mut s = STATE.lock().unwrap();
+    let now = Instant::now();
+    let ready = s.last_scroll.is_none_or(|t| now - t >= SCROLL_REPEAT);
+    let Some(p) = s.held.as_mut() else { return false };
+    let Some(effect) = find(&p.map, "scroll") else { return false };
+    let up = ticks > 0.0;
+    p.used = true;
+    match effect {
+        "Zoom In or Out" => system::zoom(up),
+        "Desktop & Apps" if ready => perform(if up { "Apps" } else { "Show Desktop" }),
+        "Move Between Spaces" if ready => perform(if up { "Move Left a Space" } else { "Move Right a Space" }),
+        _ => return true,
+    }
+    s.last_scroll = Some(now);
+    true
+}
+
+pub fn up(button: u8) -> bool {
+    let mut s = STATE.lock().unwrap();
+    let bit = 1 << button.min(31);
+    if s.owned & bit == 0 {
+        return false;
+    }
+    s.owned &= !bit;
+    if s.owned == 0 {
+        unsafe { system::CGAssociateMouseAndMouseCursorPosition(1) };
+    }
+    let Some(press) = s.held.take_if(|p| p.button == button) else { return true };
+    if press.used {
+        return true;
+    }
+    let click = find(&press.map, "click").map(str::to_string);
+    let finish = move |button: u8| match click {
+        Some(effect) => perform(&effect),
+        // Only hold/drag/scroll are remapped: a plain click keeps its normal meaning.
+        None => system::click(button as u32 - 1),
+    };
+    if find(&press.map, "double").is_some() {
+        let id = press.id;
+        s.waiting = Some((button, id));
+        after(DOUBLE_WITHIN, move || {
+            let mut s = STATE.lock().unwrap();
+            if s.waiting == Some((button, id)) {
+                s.waiting = None;
+                drop(s);
+                finish(button);
+            }
+        });
+    } else {
+        drop(s);
+        finish(button);
+    }
+    true
+}
+
+/// Forget half-finished presses (the tap was interrupted, or the app is quitting).
+pub fn reset() {
+    let mut s = STATE.lock().unwrap();
+    s.held = None;
+    s.waiting = None;
+    s.owned = 0;
+    unsafe { system::CGAssociateMouseAndMouseCursorPosition(1) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drag_needs_distance_and_picks_the_main_axis() {
+        assert_eq!(drag_direction((30.0, 10.0)), None);
+        assert_eq!(drag_direction((-80.0, 10.0)), Some("Move Right a Space"));
+        assert_eq!(drag_direction((5.0, -90.0)), Some("Mission Control"));
+    }
+
+    #[test]
+    fn only_remapped_extra_buttons_are_swallowed() {
+        let cfg = Config { remaps: vec![], ..Config::default() };
+        assert!(!down(4, &cfg));
+        assert!(!down(1, &Config::default()));
+        assert!(!up(4));
+        assert!(!wheel(1.0));
+    }
+}

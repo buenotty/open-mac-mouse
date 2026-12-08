@@ -1,0 +1,250 @@
+// Background process: owns the event tap and the menu bar icon, and opens the settings window.
+use crate::{buttons, config_path, engine, i18n, load, system, try_load, Config};
+use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, ProtocolObject};
+use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
+use objc2_app_kit::{
+    NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy, NSApplicationDelegate, NSImage, NSMenu,
+    NSMenuItem, NSRunningApplication, NSStatusBar, NSStatusItem, NSVariableStatusItemLength, NSWorkspace,
+};
+use objc2_foundation::{NSObject, NSObjectProtocol, NSString, NSTimer};
+use std::cell::{Cell, OnceCell, RefCell};
+use std::path::PathBuf;
+use std::process::{Child, Command};
+use std::time::SystemTime;
+
+const LOGIN_LABEL: &str = "local.buenotty.openmacmouse";
+const POINTER_REFRESH_TICKS: u32 = 20; // 10 s: a mouse plugged in later gets the setting too
+
+#[derive(Default)]
+struct Ivars {
+    settings: RefCell<Option<Child>>,
+    status: OnceCell<Retained<NSStatusItem>>,
+    modified: Cell<Option<SystemTime>>,
+    config: RefCell<Config>,
+    front: RefCell<String>,
+    ticks: Cell<u32>,
+    pointer: Cell<Option<f64>>, // what we last imposed on the system, if anything
+}
+
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = Ivars]
+    struct Delegate;
+
+    unsafe impl NSObjectProtocol for Delegate {}
+
+    unsafe impl NSApplicationDelegate for Delegate {
+        // Opening the app again from Finder while it runs.
+        #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
+        fn reopen(&self, _app: &NSApplication, _visible: bool) -> bool {
+            self.show_settings();
+            false
+        }
+    }
+
+    impl Delegate {
+        #[unsafe(method(openSettings:))]
+        fn open_settings(&self, _sender: Option<&AnyObject>) {
+            self.show_settings();
+        }
+
+        #[unsafe(method(quit:))]
+        fn quit(&self, _sender: Option<&AnyObject>) {
+            if let Some(c) = self.ivars().settings.borrow_mut().as_mut() {
+                let _ = c.kill();
+            }
+            self.set_pointer(None);
+            buttons::reset();
+            std::process::exit(0);
+        }
+
+        #[unsafe(method(tick:))]
+        fn tick(&self, _timer: &NSTimer) {
+            // Quit rather than keep a dead tap in the input path; launchd starts us again.
+            if engine::lost_permission() {
+                std::process::exit(1);
+            }
+            let v = self.ivars();
+            let ticks = v.ticks.get().wrapping_add(1);
+            v.ticks.set(ticks);
+            let mut dirty = false;
+            let modified = std::fs::metadata(config_path()).and_then(|m| m.modified()).ok();
+            if modified != v.modified.get() {
+                v.modified.set(modified);
+                if let Some(cfg) = try_load() {
+                    self.apply(cfg);
+                    dirty = true;
+                }
+            }
+            let front = NSWorkspace::sharedWorkspace()
+                .frontmostApplication()
+                .and_then(|a| a.bundleIdentifier())
+                .map(|s| s.to_string())
+                .unwrap_or_default();
+            if *v.front.borrow() != front {
+                *v.front.borrow_mut() = front;
+                dirty = true;
+            }
+            if dirty {
+                self.push_engine();
+            }
+            system::refresh_keyboard_layout();
+            if ticks.is_multiple_of(POINTER_REFRESH_TICKS) && v.pointer.get().is_some() {
+                system::set_pointer_speed(v.pointer.get());
+            }
+        }
+    }
+);
+
+impl Delegate {
+    fn push_engine(&self) {
+        let v = self.ivars();
+        engine::set_config(&v.config.borrow().for_app(&v.front.borrow()));
+    }
+
+    // Only touches the system value if the user asked for it, and puts it back afterwards.
+    fn set_pointer(&self, speed: Option<f64>) {
+        if self.ivars().pointer.get() != speed {
+            if !system::set_pointer_speed(speed) {
+                eprintln!("could not change the pointer speed");
+            }
+            self.ivars().pointer.set(speed);
+        }
+    }
+
+    fn apply(&self, cfg: Config) {
+        i18n::set_language(&cfg.language);
+        sync_login_item(cfg.open_at_login);
+        let custom = cfg.enabled && cfg.custom_pointer;
+        self.set_pointer(custom.then(|| if cfg.no_acceleration { -1.0 } else { cfg.tracking_speed as f64 }));
+        if let Some(s) = self.ivars().status.get() {
+            s.setVisible(cfg.menu_bar_icon);
+            if let Some(menu) = s.menu(self.mtm()) {
+                for (i, title) in ["Open Settings…", "Quit Open Mac Mouse"].into_iter().enumerate() {
+                    if let Some(item) = menu.itemAtIndex(i as isize) {
+                        item.setTitle(&NSString::from_str(i18n::tr(title)));
+                    }
+                }
+            }
+        }
+        *self.ivars().config.borrow_mut() = cfg;
+    }
+
+    fn show_settings(&self) {
+        let mut slot = self.ivars().settings.borrow_mut();
+        if let Some(child) = slot.as_mut() {
+            if matches!(child.try_wait(), Ok(None)) {
+                if let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(child.id() as i32) {
+                    app.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows);
+                }
+                return;
+            }
+        }
+        *slot = std::env::current_exe().and_then(|e| Command::new(e).arg("--settings").spawn()).ok();
+    }
+}
+
+fn plist(exe: &str) -> String {
+    let exe = exe.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>{LOGIN_LABEL}</string>
+    <key>ProgramArguments</key><array><string>{exe}</string><string>--background</string></array>
+    <key>RunAtLoad</key><true/>
+    <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+    <key>ProcessType</key><string>Interactive</string>
+</dict>
+</plist>
+"#
+    )
+}
+
+// launchd reads the file at the next login, so nothing is started twice now.
+fn sync_login_item(on: bool) {
+    let Ok(home) = std::env::var("HOME") else { return };
+    let path = PathBuf::from(home).join(format!("Library/LaunchAgents/{LOGIN_LABEL}.plist"));
+    if !on {
+        let _ = std::fs::remove_file(path);
+        return;
+    }
+    // Only an installed app: a copy run from the DMG or from cargo would leave a dead path behind.
+    let Ok(exe) = std::env::current_exe() else { return };
+    let exe = exe.to_string_lossy();
+    if !exe.contains(".app/Contents/MacOS/") || exe.starts_with("/Volumes/") || exe.contains("/AppTranslocation/") {
+        return;
+    }
+    let text = plist(&exe);
+    if std::fs::read_to_string(&path).is_ok_and(|old| old == text) {
+        return;
+    }
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Err(e) = std::fs::write(&path, text) {
+        eprintln!("could not write {}: {e}", path.display());
+    }
+}
+
+pub fn run(background: bool) {
+    // One engine only: two event taps would scroll twice.
+    let lock_path = config_path().with_file_name("agent.lock");
+    if let Some(dir) = lock_path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let lock = std::fs::File::create(&lock_path);
+    if !lock.as_ref().is_ok_and(|f| f.try_lock().is_ok()) {
+        if !background {
+            if let Ok(exe) = std::env::current_exe() {
+                let _ = Command::new(exe).arg("--settings").spawn();
+            }
+        }
+        return;
+    }
+
+    let mtm = MainThreadMarker::new().expect("main thread");
+    let app = NSApplication::sharedApplication(mtm);
+    app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+    let this = Delegate::alloc(mtm).set_ivars(Ivars::default());
+    let delegate: Retained<Delegate> = unsafe { msg_send![super(this), init] };
+    app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+
+    let status = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
+    if let Some(button) = status.button(mtm) {
+        let name = NSString::from_str("computermouse.fill");
+        let label = NSString::from_str("Open Mac Mouse");
+        match NSImage::imageWithSystemSymbolName_accessibilityDescription(&name, Some(&label)) {
+            Some(image) => button.setImage(Some(&image)),
+            None => button.setTitle(&NSString::from_str("OMM")),
+        }
+    }
+    let menu = NSMenu::new(mtm);
+    for (title, action) in [("Open Settings…", sel!(openSettings:)), ("Quit Open Mac Mouse", sel!(quit:))] {
+        let item = unsafe {
+            NSMenuItem::initWithTitle_action_keyEquivalent(
+                NSMenuItem::alloc(mtm),
+                &NSString::from_str(title),
+                Some(action),
+                &NSString::from_str(""),
+            )
+        };
+        unsafe { item.setTarget(Some(&delegate)) };
+        menu.addItem(&item);
+    }
+    status.setMenu(Some(&menu));
+    let _ = delegate.ivars().status.set(status);
+
+    system::refresh_keyboard_layout();
+    delegate.apply(load());
+    delegate.push_engine();
+    engine::start();
+    unsafe { NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(0.5, &delegate, sel!(tick:), None, true) };
+    if !background {
+        delegate.show_settings();
+    }
+    app.run();
+}
