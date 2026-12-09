@@ -176,41 +176,12 @@ let actionNames: [String: String] = [
 
 // MARK: - Look
 
-extension Color {
-    static let bridge = Color(red: 0.94, green: 0.35, blue: 0.20) // international orange
-    static let dusk = Color(red: 0.36, green: 0.22, blue: 0.52)
-    static let bay = Color(red: 0.07, green: 0.16, blue: 0.30)
-}
-
-/// Sunset over the bay, with a suspension bridge drawn faintly across it.
+/// Plain window background: the glass cards carry the look, not the backdrop.
 struct Backdrop: View {
-    @Environment(\.colorScheme) private var scheme
-
     var body: some View {
-        ZStack {
-            Color(nsColor: .windowBackgroundColor)
-            LinearGradient(colors: [.bridge.opacity(0.55), .dusk.opacity(0.40), .bay.opacity(0.55)],
-                           startPoint: .topTrailing, endPoint: .bottomLeading)
-                .opacity(scheme == .dark ? 1 : 0.45)
-            Canvas { context, size in
-                let top = size.height * 0.62, deck = size.height * 0.92
-                let towers = [size.width * 0.24, size.width * 0.78]
-                var line = Path()
-                line.move(to: CGPoint(x: 0, y: deck - 20))
-                line.addQuadCurve(to: CGPoint(x: towers[0], y: top), control: CGPoint(x: towers[0] * 0.7, y: deck - 20))
-                line.addQuadCurve(to: CGPoint(x: towers[1], y: top), control: CGPoint(x: (towers[0] + towers[1]) / 2, y: deck * 2 - top - 30))
-                line.addQuadCurve(to: CGPoint(x: size.width, y: deck - 20), control: CGPoint(x: towers[1] + 40, y: deck - 20))
-                for x in towers {
-                    line.move(to: CGPoint(x: x, y: top - 18))
-                    line.addLine(to: CGPoint(x: x, y: size.height))
-                }
-                line.move(to: CGPoint(x: 0, y: deck))
-                line.addLine(to: CGPoint(x: size.width, y: deck))
-                context.stroke(line, with: .color(.bridge.opacity(0.35)), lineWidth: 2)
-            }
-        }
-        .ignoresSafeArea()
-        .accessibilityHidden(true)
+        Color(nsColor: .windowBackgroundColor)
+            .ignoresSafeArea()
+            .accessibilityHidden(true)
     }
 }
 
@@ -366,8 +337,7 @@ struct GlideCurve: View {
                 line.addLine(to: CGPoint(x: size.width * time / 0.8, y: size.height - (size.height - 4) * done))
                 x = max(x - (1 - e) * c * (0.8 / 120), xs)
             }
-            context.stroke(line, with: .linearGradient(Gradient(colors: [.bridge, .dusk]), startPoint: .zero,
-                                                       endPoint: CGPoint(x: size.width, y: 0)), lineWidth: 3)
+            context.stroke(line, with: .color(.accentColor), style: StrokeStyle(lineWidth: 3, lineCap: .round))
         }
         .frame(height: 70)
         .accessibilityHidden(true)
@@ -562,25 +532,38 @@ struct About: View {
 
 struct Root: View {
     @EnvironmentObject var s: Store
-    // A floating tab bar along the top, instead of a sidebar or a toolbar of icons.
+    @Namespace private var tabSpace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
+
+    // A floating tab bar along the top. The highlight slides to the chosen tab, like a segmented control.
     var tabs: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 2) {
             ForEach(Page.allCases) { p in
+                let on = s.page == p
                 Button {
-                    s.page = p
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.82)) { s.page = p }
                 } label: {
                     Label(s.t(p.rawValue), systemImage: p.icon)
                         .labelStyle(.titleAndIcon)
-                        .padding(.horizontal, 12).padding(.vertical, 7)
-                        .foregroundStyle(s.page == p ? Color.white : Color.primary)
-                        .background(s.page == p ? Color.bridge : .clear, in: Capsule())
+                        .fontWeight(on ? .semibold : .regular)
+                        .padding(.horizontal, 13).padding(.vertical, 7)
+                        .foregroundStyle(on ? Color.primary : Color.secondary)
+                        .background {
+                            if on {
+                                Capsule()
+                                    .fill(Color.white.opacity(scheme == .dark ? 0.16 : 0.95))
+                                    .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
+                                    .matchedGeometryEffect(id: "selected", in: tabSpace)
+                            }
+                        }
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .accessibilityAddTraits(s.page == p ? .isSelected : [])
+                .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
-        .padding(5)
+        .padding(4)
         .modifier(Glass(radius: 24))
     }
 
@@ -600,6 +583,8 @@ struct Root: View {
                         case .about: About()
                         }
                     }
+                    .id(s.page)
+                    .transition(.opacity.combined(with: .offset(y: reduceMotion ? 0 : 6)))
                     .padding(24)
                     .frame(maxWidth: 680)
                     .frame(maxWidth: .infinity)
@@ -607,7 +592,6 @@ struct Root: View {
                 .scrollBounceBehavior(.basedOnSize)
             }
         }
-        .tint(.bridge)
         .frame(minWidth: 720, minHeight: 560)
     }
 }
