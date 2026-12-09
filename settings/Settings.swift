@@ -15,7 +15,7 @@ struct Profile: Codable, Equatable, Identifiable {
     var name: String
     var scroll_on = true
     var buttons_on = true
-    var reverse_direction = true
+    var reverse_direction = false
     var id: String { app }
 }
 
@@ -28,10 +28,10 @@ struct Config: Codable, Equatable {
     var scroll_on = true
     var check_for_updates = true
     var lock_pointer_during_drag = false
-    var smoothness = 66.0
-    var speed_level = 50.0
+    var smoothness = 15.0
+    var speed_level = 40.0
     var system_speed = false
-    var reverse_direction = true
+    var reverse_direction = false
     var precise = false
     var mod_horizontal = 0
     var mod_swift = 1

@@ -329,7 +329,7 @@ mod tests {
     fn sliders_keep_the_presets() {
         assert_eq!(drag(0.0), None);
         assert_eq!(drag(66.0).unwrap().0, 40.0);
-        assert_eq!(px_range(&Config::default()), (60.0, 120.0));
+        assert_eq!(px_range(&Config { speed_level: 50.0, smoothness: 66.0, ..Config::default() }), (60.0, 120.0));
     }
 
     #[test]

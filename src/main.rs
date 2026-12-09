@@ -28,7 +28,7 @@ pub struct Profile {
 
 impl Default for Profile {
     fn default() -> Self {
-        Profile { app: String::new(), name: String::new(), scroll_on: true, buttons_on: true, reverse_direction: true }
+        Profile { app: String::new(), name: String::new(), scroll_on: true, buttons_on: true, reverse_direction: false }
     }
 }
 
@@ -94,10 +94,10 @@ impl Default for Config {
             scroll_on: true,
             check_for_updates: true,
             lock_pointer_during_drag: false,
-            smoothness: 66.0,
-            speed_level: 50.0,
+            smoothness: 15.0,
+            speed_level: 40.0,
             system_speed: false,
-            reverse_direction: true,
+            reverse_direction: false,
             precise: false,
             mod_horizontal: 0,
             mod_swift: 1,
@@ -127,8 +127,8 @@ impl Config {
     // The file can be edited by hand: keep every number inside what the code expects.
     fn sanitize(&mut self) {
         let fix = |v: f32, max: f32, fallback: f32| if v.is_finite() { v.clamp(0.0, max) } else { fallback };
-        self.smoothness = fix(self.smoothness, 100.0, 66.0);
-        self.speed_level = fix(self.speed_level, 100.0, 50.0);
+        self.smoothness = fix(self.smoothness, 100.0, 15.0);
+        self.speed_level = fix(self.speed_level, 100.0, 40.0);
         self.tracking_speed = fix(self.tracking_speed, 3.0, 1.0);
         for m in [&mut self.mod_horizontal, &mut self.mod_swift, &mut self.mod_precise, &mut self.mod_zoom] {
             *m = (*m).min(3);
