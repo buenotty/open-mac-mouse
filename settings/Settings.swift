@@ -83,7 +83,7 @@ final class Store: ObservableObject {
     static let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/open-mac-mouse/config.json")
 
     @Published var cfg = Config() { didSet { if cfg != oldValue { save() } } }
-    @Published var trusted = AXIsProcessTrusted()
+    @Published var trusted = Store.agentWorking()
     @Published var newer: String?
     // Window state lives here: the @State macro needs full Xcode, the command line tools lack it.
     @Published var page = Page.home
@@ -100,9 +100,16 @@ final class Store: ObservableObject {
             }
         }
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.trusted = AXIsProcessTrusted() }
+            MainActor.assumeIsolated { self?.trusted = Store.agentWorking() }
         }
         if cfg.check_for_updates { Task { await checkForUpdate() } }
+    }
+
+    // This window's own permission says nothing: an agent from another copy may be the one without it.
+    static func agentWorking() -> Bool {
+        let file = url.deletingLastPathComponent().appendingPathComponent("agent.status")
+        guard let text = try? String(contentsOf: file, encoding: .utf8), let pid = Int32(text) else { return false }
+        return kill(pid, 0) == 0
     }
 
     private func save() {
@@ -341,13 +348,23 @@ struct GlideCurve: View {
 
     var body: some View {
         Canvas { context, size in
-            let tau = glide < 1 ? 0.0001 : 0.025 + 0.0013 * glide
+            // Same drag model as the engine (src/engine.rs: drag, add_distance, glide_step) for one 120 px tick.
+            let points: [(Double, Double)] = [(1, 90), (33, 60), (66, 40), (100, 18)]
+            let g = min(max(glide, 1), 100)
+            let i = points.lastIndex { $0.0 <= g } ?? 0
+            let (a, b) = (points[i], points[min(i + 1, points.count - 1)])
+            let c = b.0 == a.0 ? a.1 : a.1 + (b.1 - a.1) * (g - a.0) / (b.0 - a.0)
+            let (e, q, distance) = (0.7, 1.3 / 0.3, 120.0)
+            let xs = pow(30.0, 1 - e)
+            let total = { (x: Double) in (pow(x, q) - pow(xs, q)) / ((2 - e) * c) }
+            var x = pow(distance * (2 - e) * c + pow(xs, q), 1 / q)
             var line = Path()
             line.move(to: CGPoint(x: 0, y: size.height))
             for step in 0...120 {
                 let time = Double(step) / 120 * 0.8 // seconds shown
-                let done = 1 - exp(-time / tau)
+                let done = glide < 1 ? 1 : 1 - max(total(x), 0) / distance
                 line.addLine(to: CGPoint(x: size.width * time / 0.8, y: size.height - (size.height - 4) * done))
+                x = max(x - (1 - e) * c * (0.8 / 120), xs)
             }
             context.stroke(line, with: .linearGradient(Gradient(colors: [.bridge, .dusk]), startPoint: .zero,
                                                        endPoint: CGPoint(x: size.width, y: 0)), lineWidth: 3)

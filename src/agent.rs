@@ -25,6 +25,20 @@ struct Ivars {
     front: RefCell<String>,
     ticks: Cell<u32>,
     pointer: Cell<Option<f64>>, // what we last imposed on the system, if anything
+    working: Cell<Option<bool>>,
+}
+
+// The window asks this file, not its own permission: only the agent's tap counts.
+fn status_path() -> PathBuf {
+    config_path().with_file_name("agent.status")
+}
+
+fn write_status(working: bool) {
+    let _ = if working {
+        std::fs::write(status_path(), std::process::id().to_string())
+    } else {
+        std::fs::remove_file(status_path())
+    };
 }
 
 define_class!(
@@ -57,6 +71,7 @@ define_class!(
             }
             self.set_pointer(None);
             buttons::reset();
+            write_status(false);
             std::process::exit(0);
         }
 
@@ -67,6 +82,11 @@ define_class!(
                 std::process::exit(1);
             }
             let v = self.ivars();
+            let working = engine::working();
+            if v.working.get() != Some(working) {
+                v.working.set(Some(working));
+                write_status(working);
+            }
             let ticks = v.ticks.get().wrapping_add(1);
             v.ticks.set(ticks);
             let mut dirty = false;
@@ -146,6 +166,18 @@ impl Delegate {
     }
 }
 
+const SIGTERM: i32 = 15;
+extern "C" {
+    fn kill(pid: i32, sig: i32) -> i32;
+    fn proc_pidpath(pid: i32, buf: *mut u8, size: u32) -> i32;
+}
+
+fn exe_of(pid: i32) -> Option<PathBuf> {
+    let mut buf = [0u8; 4096];
+    let n = unsafe { proc_pidpath(pid, buf.as_mut_ptr(), buf.len() as u32) };
+    (n > 0).then(|| PathBuf::from(String::from_utf8_lossy(&buf[..n as usize]).into_owned()))
+}
+
 // The window program sits next to this one inside the app bundle.
 fn spawn_settings() -> Option<Child> {
     let program = std::env::current_exe().ok()?.with_file_name("OpenMacMouseSettings");
@@ -202,12 +234,29 @@ pub fn run(background: bool) {
     if let Some(dir) = lock_path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let lock = std::fs::File::create(&lock_path);
-    if !lock.as_ref().is_ok_and(|f| f.try_lock().is_ok()) {
-        if !background {
-            spawn_settings();
+    let open = || std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&lock_path);
+    let Ok(mut lock) = open() else { return };
+    if lock.try_lock().is_err() {
+        // A copy from another place (an old disk image, say) holds the lock: the one just opened wins.
+        let holder = std::fs::read_to_string(&lock_path).ok().and_then(|s| s.trim().parse::<i32>().ok());
+        let other_copy = holder.is_some_and(|pid| exe_of(pid).is_some_and(|p| Some(p) != std::env::current_exe().ok()));
+        if background || !other_copy {
+            if !background {
+                spawn_settings();
+            }
+            return;
         }
-        return;
+        unsafe { kill(holder.unwrap_or(0), SIGTERM) };
+        if !(0..30).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            lock.try_lock().is_ok()
+        }) {
+            return;
+        }
+    }
+    {
+        use std::io::Write;
+        let _ = lock.set_len(0).and_then(|_| write!(lock, "{}", std::process::id()));
     }
 
     let mtm = MainThreadMarker::new().expect("main thread");

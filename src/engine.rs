@@ -9,21 +9,23 @@ use std::time::{Duration, Instant};
 static ANIMATOR: OnceLock<std::thread::Thread> = OnceLock::new();
 static CFG: Mutex<Option<Config>> = Mutex::new(None);
 static AXES: Mutex<[Axis; 2]> = Mutex::new([Axis::NEW; 2]); // vertical, horizontal
-static TICK: Mutex<Tick> = Mutex::new(Tick { last: None, rate: 0.0 });
+static TICK: Mutex<Tick> = Mutex::new(Tick { last: None, speed: 0.0, trend: 0.0 });
 static LAST_ZOOM: Mutex<Option<Instant>> = Mutex::new(None);
 static TAP: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 
 #[derive(Clone, Copy)]
 struct Axis {
-    left: f64, // pixels still to scroll, signed; 0 = idle
+    x: f64,   // drag variable v^(1-e); 0 = idle
+    dir: f64, // +1 / -1
     carry: f64,
 }
 impl Axis {
-    const NEW: Axis = Axis { left: 0.0, carry: 0.0 };
+    const NEW: Axis = Axis { x: 0.0, dir: 1.0, carry: 0.0 };
 }
 struct Tick {
     last: Option<Instant>,
-    rate: f64, // ticks per second, averaged
+    speed: f64,
+    trend: f64,
 }
 
 pub fn set_config(c: &Config) {
@@ -76,63 +78,92 @@ pub fn is_trusted() -> bool {
     unsafe { AXIsProcessTrusted() }
 }
 
+/// The tap is in place and allowed: wheel and buttons are really handled.
+pub fn working() -> bool {
+    !TAP.load(Ordering::Relaxed).is_null() && is_trusted()
+}
+
 /// The tap exists but the permission was taken away.
 pub fn lost_permission() -> bool {
     !TAP.load(Ordering::Relaxed).is_null() && !is_trusted()
 }
 
-// Tuned by hand. A pause longer than SPIN_GAP starts a new spin.
-const SPIN_GAP: f64 = 0.2;
-const FASTEST_GAP: f64 = 0.02;
-const RATE_WEIGHT: f64 = 0.4; // how much the newest tick moves the average
-const FAST_BOOST: f64 = 2.5; // a flat-out spin scrolls this much further per tick
+// Wheel timing and distances. Ticks closer than TICK_INTERVAL_MAX count as one continuous spin.
+const TICK_INTERVAL_MAX: f64 = 0.16;
+const TICK_INTERVAL_MIN: f64 = 0.001;
+const ACCEL_END_INTERVAL: f64 = 0.015;
+const SPEED_SMOOTHING_WEIGHT: f64 = 0.5;
+const SPEED_TREND_WEIGHT: f64 = 0.2;
 
-// Pixels for one slow tick. The slider is exponential, so equal steps feel equal: 25 .. 100 px.
-fn base_px(cfg: &Config) -> f64 {
+// Straight lines between (x, y) points; flat outside them.
+fn curve(points: &[(f64, f64)], x: f64) -> f64 {
+    for w in points.windows(2) {
+        let ((x0, y0), (x1, y1)) = (w[0], w[1]);
+        if x <= x1 {
+            return y0 + (y1 - y0) * ((x - x0) / (x1 - x0)).max(0.0);
+        }
+    }
+    points[points.len() - 1].1
+}
+
+// Pixels for one tick: (slow spin, fast spin).
+fn px_range(cfg: &Config) -> (f64, f64) {
     if cfg.precise {
-        return 12.0;
+        return (10.0, 20.0);
     }
     if cfg.system_speed {
-        return 10.0;
+        return (10.0, 10.0);
     }
-    let px = 25.0 * 4f64.powf(cfg.speed_level as f64 / 100.0);
-    // Without a glide the same jump looks bigger.
-    if cfg.smoothness < 1.0 { px * 0.6 } else { px }
+    let y = if cfg.smoothness < 1.0 { [12.0, 20.0, 30.0, 40.0, 60.0] } else { [28.0, 44.0, 60.0, 88.0, 130.0] };
+    let points = [(0.0, y[0]), (25.0, y[1]), (50.0, y[2]), (75.0, y[3]), (100.0, y[4])];
+    let lo = curve(&points, cfg.speed_level as f64);
+    (lo, 2.0 * lo)
 }
 
-// Time constant of the glide in seconds; None means no glide.
-fn glide_time(smoothness: f32) -> Option<f64> {
-    (smoothness >= 1.0).then_some(0.025 + 0.0013 * smoothness as f64)
-}
-
-// 0 for single ticks, 1 for the fastest spin.
-fn spin_amount(rate: f64) -> f64 {
-    let (slow, fast) = (1.0 / SPIN_GAP, 1.0 / FASTEST_GAP);
-    ((rate - slow) / (fast - slow)).clamp(0.0, 1.0)
+// (drag coefficient, drag exponent, stop speed); less drag = longer glide.
+fn drag(smoothness: f32) -> Option<(f64, f64, f64)> {
+    if smoothness < 1.0 {
+        return None;
+    }
+    Some((curve(&[(1.0, 90.0), (33.0, 60.0), (66.0, 40.0), (100.0, 18.0)], smoothness as f64), 0.7, 30.0))
 }
 
 fn px_for_tick(cfg: &Config) -> f64 {
     let now = Instant::now();
     let mut t = TICK.lock().unwrap();
-    let gap = t.last.map(|l| now.duration_since(l).as_secs_f64());
+    let dt = t.last.map(|l| now.duration_since(l).as_secs_f64());
     t.last = Some(now);
-    t.rate = match gap {
-        Some(g) if g <= SPIN_GAP => t.rate + RATE_WEIGHT * (1.0 / g.max(FASTEST_GAP) - t.rate),
-        _ => 1.0 / SPIN_GAP,
-    };
-    if cfg.system_speed && !cfg.precise {
-        return base_px(cfg);
+    let floor = 1.0 / TICK_INTERVAL_MAX;
+    match dt {
+        Some(d) if d <= TICK_INTERVAL_MAX => {
+            let raw = 1.0 / d.max(TICK_INTERVAL_MIN);
+            let level = SPEED_SMOOTHING_WEIGHT * raw + (1.0 - SPEED_SMOOTHING_WEIGHT) * (t.speed + t.trend);
+            t.trend = SPEED_TREND_WEIGHT * (level - t.speed) + (1.0 - SPEED_TREND_WEIGHT) * t.trend;
+            t.speed = level;
+        }
+        _ => {
+            t.speed = floor;
+            t.trend = 0.0;
+        }
     }
-    let k = spin_amount(t.rate);
-    base_px(cfg) * (1.0 + (FAST_BOOST - 1.0) * k * k)
+    let (lo, hi) = px_range(cfg);
+    let k = ((t.speed - floor) / (1.0 / ACCEL_END_INTERVAL - floor)).clamp(0.0, 1.0);
+    lo + (hi - lo) * k
 }
 
-fn add_distance(axis: usize, amount: f64) {
-    let a = &mut AXES.lock().unwrap()[axis];
-    if a.left * amount < 0.0 {
-        *a = Axis::NEW; // turning the wheel back stops the running glide
+fn add_distance(axis: usize, amount: f64, (c, e, stop): (f64, f64, f64)) {
+    let q = (2.0 - e) / (1.0 - e);
+    let xs = stop.powf(1.0 - e);
+    let mut axes = AXES.lock().unwrap();
+    let a = &mut axes[axis];
+    let sign = amount.signum();
+    if a.x > xs && sign != a.dir {
+        a.x = 0.0; // direction change cancels the running scroll
+        a.carry = 0.0;
     }
-    a.left += amount;
+    let rest = if a.x > xs { (a.x.powf(q) - xs.powf(q)) / ((2.0 - e) * c) } else { 0.0 };
+    a.x = ((rest + amount.abs()) * (2.0 - e) * c + xs.powf(q)).powf(1.0 / q);
+    a.dir = sign;
 }
 
 fn on_wheel(event: Ptr, cfg: &Config) -> bool {
@@ -177,14 +208,14 @@ fn on_wheel(event: Ptr, cfg: &Config) -> bool {
         k *= 0.3;
     }
     let (v, h) = (v * k, h * k);
-    match glide_time(cfg.smoothness) {
+    match drag(cfg.smoothness) {
         None => system::scroll(v.round() as i32, h.round() as i32),
-        Some(_) => {
+        Some(d) => {
             if v != 0.0 {
-                add_distance(0, v);
+                add_distance(0, v, d);
             }
             if h != 0.0 {
-                add_distance(1, h);
+                add_distance(1, h, d);
             }
             if let Some(t) = ANIMATOR.get() {
                 t.unpark();
@@ -224,17 +255,17 @@ extern "C" fn on_event(_proxy: Ptr, ty: u32, event: Ptr, _user: Ptr) -> Ptr {
     if swallow { std::ptr::null_mut() } else { event }
 }
 
-// Each frame covers a fixed share of what is left (exponential ease-out).
-fn glide_step(a: &mut Axis, dt: f64, tau: f64) -> i32 {
-    if a.left == 0.0 {
+fn glide_step(a: &mut Axis, dt: f64, (c, e, stop): (f64, f64, f64)) -> i32 {
+    let q = (2.0 - e) / (1.0 - e);
+    let xs = stop.powf(1.0 - e);
+    if a.x <= xs {
+        a.x = 0.0;
         return 0;
     }
-    let mut step = a.left * (1.0 - (-dt / tau).exp());
-    if (a.left - step).abs() < 0.5 {
-        step = a.left;
-    }
-    a.left -= step;
-    let total = step + a.carry;
+    let next = a.x - (1.0 - e) * c * dt;
+    let dist = (a.x.powf(q) - next.max(xs).powf(q)) / ((2.0 - e) * c);
+    a.x = if next <= xs { 0.0 } else { next };
+    let total = dist * a.dir + a.carry;
     a.carry = total - total.trunc();
     total.trunc() as i32
 }
@@ -244,7 +275,7 @@ fn animate() {
     let mut last = Instant::now();
     loop {
         // Runs all day: sleep until a wheel tick instead of waking 125 times a second.
-        if AXES.lock().unwrap().iter().all(|a| a.left == 0.0) {
+        if AXES.lock().unwrap().iter().all(|a| a.x == 0.0) {
             std::thread::park();
             last = Instant::now();
             continue;
@@ -252,14 +283,14 @@ fn animate() {
         std::thread::sleep(Duration::from_millis(8));
         let dt = last.elapsed().as_secs_f64();
         last = Instant::now();
-        let config = CFG.lock().unwrap().as_ref().and_then(|c| glide_time(c.smoothness));
-        let Some(tau) = config else {
+        let config = CFG.lock().unwrap().as_ref().and_then(|c| drag(c.smoothness));
+        let Some(params) = config else {
             *AXES.lock().unwrap() = [Axis::NEW; 2];
             continue;
         };
         let mut out = [0i32; 2];
         for (a, o) in AXES.lock().unwrap().iter_mut().zip(out.iter_mut()) {
-            *o = glide_step(a, dt, tau);
+            *o = glide_step(a, dt, params);
         }
         // Plain pixel events on purpose: faking trackpad phases let views stretch past their limits.
         system::scroll(out[0], out[1]);
@@ -295,19 +326,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sliders_grow_in_the_expected_direction() {
-        let at = |speed_level| base_px(&Config { speed_level, ..Config::default() });
-        assert_eq!((at(0.0), at(50.0), at(100.0)), (25.0, 50.0, 100.0));
-        assert_eq!(glide_time(0.0), None);
-        assert!(glide_time(100.0) > glide_time(1.0));
-        assert_eq!((spin_amount(1.0), spin_amount(1000.0)), (0.0, 1.0));
+    fn sliders_keep_the_presets() {
+        assert_eq!(drag(0.0), None);
+        assert_eq!(drag(66.0).unwrap().0, 40.0);
+        assert_eq!(px_range(&Config::default()), (60.0, 120.0));
     }
 
     #[test]
-    fn glide_covers_the_requested_distance_and_stops() {
-        let mut a = Axis { left: -250.0, carry: 0.0 };
-        let sum: i32 = (0..400).map(|_| glide_step(&mut a, 0.008, 0.11)).sum();
+    fn glide_covers_the_requested_distance() {
+        let params = drag(66.0).unwrap();
+        *AXES.lock().unwrap() = [Axis::NEW; 2];
+        add_distance(0, -250.0, params);
+        let mut a = AXES.lock().unwrap()[0];
+        let sum: i32 = (0..400).map(|_| glide_step(&mut a, 0.008, params)).sum();
         assert!((sum + 250).abs() <= 1, "moved {sum}");
-        assert_eq!(a.left, 0.0);
+        assert_eq!(a.x, 0.0);
     }
 }

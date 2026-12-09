@@ -8,6 +8,9 @@
 - Fixed scrolling past the top or bottom of a view. The trackpad imitation option that caused it was removed.
 - Smoother glide: the app no longer naps in the background, and wheel handling runs at the highest priority.
 - Warns when the app runs from the disk image, where it cannot start with the Mac.
+- Brought back the 0.3.1 scroll feel; the 0.3.2 model felt heavy.
+- Opening the app replaces a copy still running from another place, such as an old disk image.
+- The window shows "Needs permission" when the background agent lacks it, not only when the window does.
 
 ## 0.3.2
 
