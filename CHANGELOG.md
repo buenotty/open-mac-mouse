@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.2
+
+- Neutral Liquid Glass look: plain window background, glass cards and the system accent color.
+- The highlight slides between tabs, and pages fade in.
+
 ## 0.4.1
 
 - New defaults: Glide 20, Reach 40. Existing settings are kept.
