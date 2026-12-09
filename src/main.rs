@@ -94,8 +94,8 @@ impl Default for Config {
             scroll_on: true,
             check_for_updates: true,
             lock_pointer_during_drag: false,
-            smoothness: 15.0,
-            speed_level: 40.0,
+            smoothness: 5.0,
+            speed_level: 35.0,
             system_speed: false,
             reverse_direction: false,
             precise: false,
@@ -127,8 +127,8 @@ impl Config {
     // The file can be edited by hand: keep every number inside what the code expects.
     fn sanitize(&mut self) {
         let fix = |v: f32, max: f32, fallback: f32| if v.is_finite() { v.clamp(0.0, max) } else { fallback };
-        self.smoothness = fix(self.smoothness, 100.0, 15.0);
-        self.speed_level = fix(self.speed_level, 100.0, 40.0);
+        self.smoothness = fix(self.smoothness, 100.0, 5.0);
+        self.speed_level = fix(self.speed_level, 100.0, 35.0);
         self.tracking_speed = fix(self.tracking_speed, 3.0, 1.0);
         for m in [&mut self.mod_horizontal, &mut self.mod_swift, &mut self.mod_precise, &mut self.mod_zoom] {
             *m = (*m).min(3);
