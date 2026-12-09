@@ -28,8 +28,8 @@ struct Config: Codable, Equatable {
     var scroll_on = true
     var check_for_updates = true
     var lock_pointer_during_drag = false
-    var smoothness = 5.0
-    var speed_level = 35.0
+    var smoothness = 20.0
+    var speed_level = 40.0
     var system_speed = false
     var reverse_direction = false
     var precise = false

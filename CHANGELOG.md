@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+- New defaults: Glide 20, Reach 40. Existing settings are kept.
+
 ## 0.4.0
 
 - New native SwiftUI settings window with a Golden Gate look.
