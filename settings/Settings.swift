@@ -85,6 +85,8 @@ final class Store: ObservableObject {
     @Published var cfg = Config() { didSet { if cfg != oldValue { save() } } }
     @Published var trusted = Store.agentWorking()
     @Published var newer: String?
+    @Published var updating = false
+    @Published var updateFailed = false
     // Window state lives here: the @State macro needs full Xcode, the command line tools lack it.
     @Published var page = Page.home
     @Published var button = 4
@@ -138,6 +140,17 @@ final class Store: ObservableObject {
         if version.compare(appVersion, options: .numeric) == .orderedDescending { newer = version }
     }
 
+    func update(to version: String) async {
+        updating = true
+        do {
+            try await Updater.install(version: version)
+        } catch {
+            NSLog("update failed: \(error)")
+            updateFailed = true
+            updating = false
+        }
+    }
+
     var portuguese: Bool {
         switch cfg.language {
         case "pt": return true
@@ -164,6 +177,55 @@ final class Store: ObservableObject {
                 }
                 self.cfg.remaps = list
             })
+    }
+}
+
+// MARK: - Update in place
+
+/// Installs the latest release over this app. Only for a build signed with a certificate: the new app
+/// must carry the same signature as this one, which also keeps the Accessibility permission.
+enum Updater {
+    private static var requirement: SecRequirement? {
+        var code: SecStaticCode?
+        var info: CFDictionary?
+        var requirement: SecRequirement?
+        guard SecStaticCodeCreateWithPath(Bundle.main.bundleURL as CFURL, [], &code) == errSecSuccess, let code,
+              SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+              (info as? [String: Any])?[kSecCodeInfoCertificates as String] != nil,
+              SecCodeCopyDesignatedRequirement(code, [], &requirement) == errSecSuccess else { return nil }
+        return requirement
+    }
+
+    static var possible: Bool {
+        let path = Bundle.main.bundlePath
+        return !path.hasPrefix("/Volumes/") && !path.contains("/AppTranslocation/") && requirement != nil
+    }
+
+    private static func run(_ tool: String, _ args: [String]) throws {
+        let process = try Process.run(URL(fileURLWithPath: tool), arguments: args)
+        process.waitUntilExit()
+        if process.terminationStatus != 0 { throw CocoaError(.executableLoad) }
+    }
+
+    static func install(version: String) async throws {
+        let url = URL(string: "https://github.com/buenotty/open-mac-mouse/releases/download/v\(version)/OpenMacMouse-\(version)-arm64.dmg")!
+        let (dmg, response) = try await URLSession.shared.download(from: url)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        let files = FileManager.default
+        let work = try files.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                 appropriateFor: Bundle.main.bundleURL, create: true)
+        defer { try? files.removeItem(at: work) }
+        let mount = work.appendingPathComponent("volume")
+        try run("/usr/bin/hdiutil", ["attach", "-nobrowse", "-readonly", "-mountpoint", mount.path, dmg.path])
+        defer { try? run("/usr/bin/hdiutil", ["detach", mount.path]) }
+        let new = work.appendingPathComponent("Open Mac Mouse.app")
+        try files.copyItem(at: mount.appendingPathComponent("Open Mac Mouse.app"), to: new)
+        // The copy is what gets checked and installed, so nothing can change in between.
+        var code: SecStaticCode?
+        guard let requirement, SecStaticCodeCreateWithPath(new as CFURL, [], &code) == errSecSuccess, let code,
+              SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSStrictValidate | kSecCSCheckNestedCode), requirement) == errSecSuccess
+        else { throw CocoaError(.executableNotLoadable) }
+        _ = try files.replaceItemAt(Bundle.main.bundleURL, withItemAt: new)
     }
 }
 
@@ -267,7 +329,14 @@ struct Home: View {
                 HStack {
                     Label("\(s.t("New version:")) \(v)", systemImage: "arrow.down.circle.fill")
                     Spacer()
-                    Link(s.t("Download"), destination: URL(string: "https://github.com/buenotty/open-mac-mouse/releases/latest")!)
+                    if s.updating {
+                        ProgressView().controlSize(.small)
+                    } else if Updater.possible && !s.updateFailed {
+                        // The agent sees the new file and restarts itself and this window.
+                        Button(s.t("Update now")) { Task { await s.update(to: v) } }.buttonStyle(.borderedProminent)
+                    } else {
+                        Link(s.t("Download"), destination: URL(string: "https://github.com/buenotty/open-mac-mouse/releases/latest")!)
+                    }
                 }
             }
         }
@@ -629,7 +698,7 @@ let portugueseText: [String: String] = [
     "Home": "Início", "Wheel": "Roda", "Gestures": "Gestos", "Cursor": "Cursor", "Per App": "Por app", "About": "Sobre",
     "Needs permission": "Falta permissão", "Running": "Funcionando", "Paused": "Pausado", "Power": "Ligar",
     "Close this window whenever you like; it keeps working.": "Pode fechar a janela; continua funcionando.",
-    "New version:": "Nova versão:", "Download": "Baixar",
+    "New version:": "Nova versão:", "Download": "Baixar", "Update now": "Atualizar agora",
     "Fluid wheel": "Roda fluida", "Gliding scroll for any mouse wheel": "Rolagem que desliza em qualquer mouse",
     "Button gestures": "Gestos dos botões", "Give the middle and side buttons a job": "Dê função ao botão do meio e aos laterais",
     "Start with the Mac": "Iniciar com o Mac", "Menu bar icon": "Ícone na barra de menus",

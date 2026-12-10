@@ -41,9 +41,12 @@ cat > "$app/Contents/Info.plist" <<EOF
 </dict>
 </plist>
 EOF
+# A fixed identity keeps the Accessibility permission across updates and lets the app update itself.
+identity="Open Mac Mouse Signing"
+security find-identity -p codesigning | grep -q "$identity" || identity="-"
 # Hardened runtime: no library injection into a process that holds Accessibility access.
-codesign --force --options runtime --sign - "$app/Contents/MacOS/OpenMacMouseSettings"
-codesign --force --options runtime --sign - "$app"
+codesign --force --options runtime --sign "$identity" "$app/Contents/MacOS/OpenMacMouseSettings"
+codesign --force --options runtime --sign "$identity" "$app"
 codesign --verify --strict "$app"
 
 ln -s /Applications dist/dmg/Applications
