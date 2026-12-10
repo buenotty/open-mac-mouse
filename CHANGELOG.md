@@ -5,6 +5,10 @@
 - Hold a button set to the previous or next desktop to keep flipping until you let go.
 - A click no longer turns into a pan when the hand moves a few pixels: panning starts after 12 px.
 - The settings window no longer redraws every second, which made the Gestures page jump.
+- Holding a button and dragging no longer flips desktops instead of dragging.
+- Pressing a second button no longer drops the click of the first.
+- Copying a new version over the app restarts it without quitting by hand.
+- Builds signed with a certificate can update themselves from the Home page.
 
 ## 0.4.2
 
