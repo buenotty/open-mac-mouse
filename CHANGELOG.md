@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0
+
+- On macOS 27, switching desktops is a simulated trackpad swipe: animated, following the hand while you hold and drag sideways, with the rubber band at the first and last desktop.
+- A quick click no longer gets lost to a pan or a drag when the hand shakes.
+- Buttons with only a click action respond as soon as they go down.
+
 ## 0.4.4
 
 - Remote desktop apps (RustDesk, Windows App, AnyDesk, TeamViewer, Parsec) get the plain wheel, so scrolling stays precise on the other machine. A per-app rule can turn the fluid wheel back on.
