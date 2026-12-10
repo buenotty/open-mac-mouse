@@ -100,7 +100,11 @@ final class Store: ObservableObject {
             }
         }
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.trusted = Store.agentWorking() }
+            // Publish only real changes: a redraw every second makes the pickers jump.
+            MainActor.assumeIsolated {
+                let now = Store.agentWorking()
+                if self?.trusted != now { self?.trusted = now }
+            }
         }
         if cfg.check_for_updates { Task { await checkForUpdate() } }
     }
@@ -416,6 +420,7 @@ struct Gestures: View {
             ForEach(4...8, id: \.self) { Text("\(s.t("Side")) \($0)").tag($0) }
         }
         .pickerStyle(.segmented).labelsHidden()
+        .frame(maxWidth: .infinity)
         Card {
             ForEach(gestures, id: \.kind) { gesture in
                 HStack {
