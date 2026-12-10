@@ -3,6 +3,7 @@ mod agent;
 mod buttons;
 mod engine;
 mod i18n;
+mod swipe;
 mod system;
 
 use serde::{Deserialize, Serialize};

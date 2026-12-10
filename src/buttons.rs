@@ -1,4 +1,5 @@
 // Extra mouse buttons: click, double click, hold, drag and scroll-while-held.
+use crate::swipe::{self, Phase};
 use crate::{system, Config, Remap};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -34,6 +35,12 @@ const DRAG_DISTANCE: f64 = 60.0;
 const SCROLL_REPEAT: Duration = Duration::from_millis(250);
 // A hand moves a little while clicking: below this the press is still a click, not a pan.
 const PAN_DISTANCE: f64 = 12.0;
+// A press this short that stayed under DRAG_DISTANCE was a click, even if a pan or swipe had started.
+const CLICK_WITHIN: Duration = Duration::from_millis(250);
+const SWIPE_START: f64 = 20.0; // sideways movement before the desktops start following the hand
+const SWIPE_WIDTH: f64 = 500.0; // mouse points that drag one whole desktop
+const SWIPE_COMMIT: f64 = 0.3; // let go past this much of a desktop, or with a flick, and it switches
+const SWIPE_FLICK: f64 = 1.5; // desktops per second
 // Holding a "next/previous desktop" button keeps flipping at this pace until release.
 const SPACE_REPEAT: Duration = Duration::from_millis(350);
 // macOS allows 16 desktops. Also stops the flipping if a "button up" event ever gets lost.
@@ -48,6 +55,15 @@ struct Press {
     moved: (f64, f64),
     used: bool,
     panning: bool,
+    since: Instant,
+    swipe: Option<Swipe>,
+}
+
+#[derive(Clone, Copy)]
+struct Swipe {
+    progress: f64, // desktops, positive towards the next one
+    speed: f64,
+    at: Instant,
 }
 
 struct State {
@@ -78,6 +94,8 @@ fn perform(effect: &str) {
                 system::run("/usr/bin/open", &[app]);
             }
         }
+        "Move Left a Space" if swipe::available() => swipe::flick(false),
+        "Move Right a Space" if swipe::available() => swipe::flick(true),
         "Move Left a Space" => system::key(123, system::CONTROL),
         "Move Right a Space" => system::key(124, system::CONTROL),
         "Look Up" => system::key(2, system::CONTROL | system::COMMAND),
@@ -108,7 +126,7 @@ pub fn down(button: u8, cfg: &Config) -> bool {
     s.owned |= 1 << button;
     s.next_id += 1;
     let id = s.next_id;
-    let mut press = Press { button, id, map, lock: cfg.lock_pointer_during_drag, moved: (0.0, 0.0), used: false, panning: false };
+    let mut press = Press { button, id, map, lock: cfg.lock_pointer_during_drag, moved: (0.0, 0.0), used: false, panning: false, since: Instant::now(), swipe: None };
     if s.waiting.is_some_and(|(b, _)| b == button) {
         s.waiting = None;
         if let Some(effect) = find(&press.map, "double") {
@@ -119,15 +137,26 @@ pub fn down(button: u8, cfg: &Config) -> bool {
     if press.lock && find(&press.map, "drag").is_some() {
         unsafe { system::CGAssociateMouseAndMouseCursorPosition(0) };
     }
+    // With nothing else to tell apart, a click acts as the button goes down, not when it comes up.
+    let instant = !press.used && ["double", "hold", "drag", "scroll"].iter().all(|k| find(&press.map, k).is_none());
+    let click_now = find(&press.map, "click").filter(|_| instant).map(str::to_string);
+    press.used |= click_now.is_some();
     // Holding a button whose click flips desktops keeps flipping, unless "hold" has its own effect.
     let hold = find(&press.map, "hold").or_else(|| find(&press.map, "click").filter(|e| repeats(e)));
-    if let Some(effect) = hold.filter(|_| !press.used).map(str::to_string) {
-        after(HOLD_AFTER, move || held_down(id, &effect));
+    let fired = click_now.is_some();
+    if let Some(effect) = hold.filter(|e| !press.used || (fired && repeats(e))).map(str::to_string) {
+        after(HOLD_AFTER, move || held_down(id, &effect, fired));
     }
-    let unfinished = s.held.replace(press).filter(|p| !p.used && p.button != button);
+    let previous = s.held.replace(press).filter(|p| p.button != button);
     drop(s);
-    if let Some(effect) = unfinished.as_ref().and_then(|p| find(&p.map, "click")) {
-        perform(effect);
+    if let Some(p) = &previous {
+        drop_swipe(p);
+        if let Some(effect) = find(&p.map, "click").filter(|_| !p.used) {
+            perform(effect);
+        }
+    }
+    if let Some(effect) = click_now {
+        perform(&effect);
     }
     true
 }
@@ -137,17 +166,19 @@ fn repeats(effect: &str) -> bool {
 }
 
 /// Runs on its own thread once a press has lasted HOLD_AFTER.
-fn held_down(id: u64, effect: &str) {
+fn held_down(id: u64, effect: &str, fired: bool) {
     {
         let mut s = STATE.lock().unwrap();
-        let Some(p) = s.held.as_mut().filter(|p| p.id == id && !p.used) else { return };
+        let Some(p) = s.held.as_mut().filter(|p| p.id == id && (fired || !p.used)) else { return };
         // A hand already on its way is dragging, not holding: leave the press to the drag gesture.
         if find(&p.map, "drag").is_some() && p.moved.0.abs().max(p.moved.1.abs()) > PAN_DISTANCE {
             return;
         }
         p.used = true;
     }
-    perform(effect);
+    if !fired {
+        perform(effect);
+    }
     for _ in 0..SPACE_REPEAT_LIMIT {
         if !repeats(effect) {
             return;
@@ -158,6 +189,47 @@ fn held_down(id: u64, effect: &str) {
         }
         perform(effect);
     }
+}
+
+fn drop_swipe(p: &Press) {
+    if let Some(sw) = p.swipe {
+        swipe::post(Phase::Cancelled, sw.progress, 0.0);
+    }
+}
+
+/// Desktops under the hand, like three fingers on a trackpad.
+fn follow(p: &mut Press, dx: f64) {
+    let now = Instant::now();
+    // Dragging left reveals the desktop on the right.
+    let step = -dx / SWIPE_WIDTH;
+    p.swipe = Some(match p.swipe {
+        Some(sw) => {
+            let dt = now.duration_since(sw.at).as_secs_f64().max(0.004);
+            let next = Swipe { progress: sw.progress + step, speed: 0.5 * sw.speed + 0.5 * step / dt, at: now };
+            swipe::post(Phase::Changed, next.progress, 0.0);
+            next
+        }
+        None => {
+            let progress = -p.moved.0 / SWIPE_WIDTH;
+            swipe::post(Phase::Began, progress, 0.0);
+            Swipe { progress, speed: 0.0, at: now }
+        }
+    });
+}
+
+/// The hand let go: finish the switch or spring back.
+fn release(sw: Swipe) {
+    let way = sw.progress.signum();
+    if switches(sw.progress, sw.speed, sw.at.elapsed()) {
+        swipe::post(Phase::Ended, sw.progress, way * (sw.speed * way).max(SWIPE_FLICK));
+    } else {
+        swipe::post(Phase::Cancelled, sw.progress, 0.0);
+    }
+}
+
+fn switches(progress: f64, speed: f64, still_for: Duration) -> bool {
+    let flicked = still_for < Duration::from_millis(100) && speed * progress.signum() > SWIPE_FLICK;
+    flicked || progress.abs() > SWIPE_COMMIT
 }
 
 fn drag_direction((x, y): (f64, f64)) -> Option<&'static str> {
@@ -189,8 +261,13 @@ pub fn dragged(button: u8, dx: f64, dy: f64) -> bool {
                     system::scroll(dy as i32, dx as i32);
                 }
             }
+            Some("Spaces & Mission Control") if p.swipe.is_some() => follow(p, dx),
             Some("Spaces & Mission Control") if !p.used => {
-                if let Some(effect) = drag_direction(p.moved) {
+                let (x, y) = (p.moved.0.abs(), p.moved.1.abs());
+                if swipe::available() && x >= SWIPE_START && x > y {
+                    p.used = true;
+                    follow(p, dx);
+                } else if let Some(effect) = drag_direction(p.moved) {
                     p.used = true;
                     perform(effect);
                 }
@@ -231,7 +308,16 @@ pub fn up(button: u8) -> bool {
         unsafe { system::CGAssociateMouseAndMouseCursorPosition(1) };
     }
     let Some(press) = s.held.take_if(|p| p.button == button) else { return true };
-    if press.used {
+    // A quick click with a shaky hand is still a click.
+    let shaky = (press.panning || press.swipe.is_some())
+        && press.since.elapsed() < CLICK_WITHIN
+        && press.moved.0.abs().max(press.moved.1.abs()) < DRAG_DISTANCE;
+    if shaky {
+        drop_swipe(&press);
+    } else if let Some(sw) = press.swipe {
+        release(sw);
+    }
+    if press.used && !shaky {
         return true;
     }
     let click = find(&press.map, "click").map(str::to_string);
@@ -261,7 +347,9 @@ pub fn up(button: u8) -> bool {
 /// Forget half-finished presses (the tap was interrupted, or the app is quitting).
 pub fn reset() {
     let mut s = STATE.lock().unwrap();
-    s.held = None;
+    if let Some(p) = s.held.take() {
+        drop_swipe(&p);
+    }
     s.waiting = None;
     s.owned = 0;
     unsafe { system::CGAssociateMouseAndMouseCursorPosition(1) };
@@ -270,6 +358,15 @@ pub fn reset() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_swipe_switches_when_far_enough_or_flicked() {
+        let (now, rested) = (Duration::ZERO, Duration::from_millis(300));
+        assert!(switches(0.4, 0.0, rested));
+        assert!(switches(-0.1, -3.0, now));
+        assert!(!switches(0.1, 3.0, rested));
+        assert!(!switches(0.1, -3.0, now)); // flicked back
+    }
 
     #[test]
     fn drag_needs_distance_and_picks_the_main_axis() {

@@ -22,6 +22,7 @@ for size in 16 32 128 256 512; do
     sips -z $((size * 2)) $((size * 2)) icon.png --out "dist/icon.iconset/icon_${size}x$size@2x.png" >/dev/null
 done
 iconutil -c icns dist/icon.iconset -o "$app/Contents/Resources/icon.icns"
+cp THIRD_PARTY_NOTICES.md "$app/Contents/Resources/"
 cat > "$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
