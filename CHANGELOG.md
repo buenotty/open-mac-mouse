@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.3
+
+- Hold a button set to the previous or next desktop to keep flipping until you let go.
+- A click no longer turns into a pan when the hand moves a few pixels: panning starts after 12 px.
+- The settings window no longer redraws every second, which made the Gestures page jump.
+
 ## 0.4.2
 
 - Neutral Liquid Glass look: plain window background, glass cards and the system accent color.
