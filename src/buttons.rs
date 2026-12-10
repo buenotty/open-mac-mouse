@@ -36,6 +36,8 @@ const SCROLL_REPEAT: Duration = Duration::from_millis(250);
 const PAN_DISTANCE: f64 = 12.0;
 // Holding a "next/previous desktop" button keeps flipping at this pace until release.
 const SPACE_REPEAT: Duration = Duration::from_millis(350);
+// macOS allows 16 desktops. Also stops the flipping if a "button up" event ever gets lost.
+const SPACE_REPEAT_LIMIT: u32 = 15;
 
 #[derive(Clone)]
 struct Press {
@@ -122,7 +124,11 @@ pub fn down(button: u8, cfg: &Config) -> bool {
     if let Some(effect) = hold.filter(|_| !press.used).map(str::to_string) {
         after(HOLD_AFTER, move || held_down(id, &effect));
     }
-    s.held = Some(press);
+    let unfinished = s.held.replace(press).filter(|p| !p.used && p.button != button);
+    drop(s);
+    if let Some(effect) = unfinished.as_ref().and_then(|p| find(&p.map, "click")) {
+        perform(effect);
+    }
     true
 }
 
@@ -135,10 +141,17 @@ fn held_down(id: u64, effect: &str) {
     {
         let mut s = STATE.lock().unwrap();
         let Some(p) = s.held.as_mut().filter(|p| p.id == id && !p.used) else { return };
+        // A hand already on its way is dragging, not holding: leave the press to the drag gesture.
+        if find(&p.map, "drag").is_some() && p.moved.0.abs().max(p.moved.1.abs()) > PAN_DISTANCE {
+            return;
+        }
         p.used = true;
     }
     perform(effect);
-    while repeats(effect) {
+    for _ in 0..SPACE_REPEAT_LIMIT {
+        if !repeats(effect) {
+            return;
+        }
         std::thread::sleep(SPACE_REPEAT);
         if !STATE.lock().unwrap().held.as_ref().is_some_and(|p| p.id == id) {
             return;
