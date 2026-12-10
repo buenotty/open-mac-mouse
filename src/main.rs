@@ -112,6 +112,16 @@ impl Default for Config {
     }
 }
 
+// Remote desktops turn every scroll event into wheel notches on the other machine, so the glide's
+// many small pixel events run away there. They get the wheel untouched unless a rule says otherwise.
+const RAW_WHEEL_APPS: [&str; 5] = [
+    "com.carriez.rustdesk",
+    "com.microsoft.rdc.macos",
+    "com.philandro.anydesk",
+    "com.teamviewer.TeamViewer",
+    "tv.parsec.www",
+];
+
 impl Config {
     /// The settings in force while the app `bundle_id` is in front.
     pub fn for_app(&self, bundle_id: &str) -> Config {
@@ -120,6 +130,8 @@ impl Config {
             c.scroll_on &= p.scroll_on;
             c.buttons_on &= p.buttons_on;
             c.reverse_direction = p.reverse_direction;
+        } else if RAW_WHEEL_APPS.contains(&bundle_id) {
+            c.scroll_on = false;
         }
         c
     }
@@ -211,6 +223,9 @@ mod tests {
         c.profiles.push(Profile { app: "com.example.game".into(), scroll_on: false, reverse_direction: false, ..Profile::default() });
         assert!(!c.for_app("com.example.game").scroll_on);
         assert_eq!(c.for_app("com.apple.Safari"), c);
+        assert!(!c.for_app("com.carriez.rustdesk").scroll_on);
+        c.profiles.push(Profile { app: "com.carriez.rustdesk".into(), ..Profile::default() });
+        assert!(c.for_app("com.carriez.rustdesk").scroll_on);
     }
 
     #[test]
