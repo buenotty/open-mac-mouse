@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.4
+
+- Remote desktop apps (RustDesk, Windows App, AnyDesk, TeamViewer, Parsec) get the plain wheel, so scrolling stays precise on the other machine. A per-app rule can turn the fluid wheel back on.
+
 ## 0.4.3
 
 - Hold a button set to the previous or next desktop to keep flipping until you let go.
