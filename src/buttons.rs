@@ -32,6 +32,10 @@ const HOLD_AFTER: Duration = Duration::from_millis(400);
 const DOUBLE_WITHIN: Duration = Duration::from_millis(300);
 const DRAG_DISTANCE: f64 = 60.0;
 const SCROLL_REPEAT: Duration = Duration::from_millis(250);
+// A hand moves a little while clicking: below this the press is still a click, not a pan.
+const PAN_DISTANCE: f64 = 12.0;
+// Holding a "next/previous desktop" button keeps flipping at this pace until release.
+const SPACE_REPEAT: Duration = Duration::from_millis(350);
 
 #[derive(Clone)]
 struct Press {
@@ -41,6 +45,7 @@ struct Press {
     lock: bool,
     moved: (f64, f64),
     used: bool,
+    panning: bool,
 }
 
 struct State {
@@ -101,7 +106,7 @@ pub fn down(button: u8, cfg: &Config) -> bool {
     s.owned |= 1 << button;
     s.next_id += 1;
     let id = s.next_id;
-    let mut press = Press { button, id, map, lock: cfg.lock_pointer_during_drag, moved: (0.0, 0.0), used: false };
+    let mut press = Press { button, id, map, lock: cfg.lock_pointer_during_drag, moved: (0.0, 0.0), used: false, panning: false };
     if s.waiting.is_some_and(|(b, _)| b == button) {
         s.waiting = None;
         if let Some(effect) = find(&press.map, "double") {
@@ -112,19 +117,34 @@ pub fn down(button: u8, cfg: &Config) -> bool {
     if press.lock && find(&press.map, "drag").is_some() {
         unsafe { system::CGAssociateMouseAndMouseCursorPosition(0) };
     }
-    if !press.used && find(&press.map, "hold").is_some() {
-        after(HOLD_AFTER, move || {
-            let mut s = STATE.lock().unwrap();
-            if let Some(p) = s.held.as_mut().filter(|p| p.id == id && !p.used) {
-                p.used = true;
-                if let Some(effect) = find(&p.map, "hold") {
-                    perform(effect);
-                }
-            }
-        });
+    // Holding a button whose click flips desktops keeps flipping, unless "hold" has its own effect.
+    let hold = find(&press.map, "hold").or_else(|| find(&press.map, "click").filter(|e| repeats(e)));
+    if let Some(effect) = hold.filter(|_| !press.used).map(str::to_string) {
+        after(HOLD_AFTER, move || held_down(id, &effect));
     }
     s.held = Some(press);
     true
+}
+
+fn repeats(effect: &str) -> bool {
+    matches!(effect, "Move Left a Space" | "Move Right a Space")
+}
+
+/// Runs on its own thread once a press has lasted HOLD_AFTER.
+fn held_down(id: u64, effect: &str) {
+    {
+        let mut s = STATE.lock().unwrap();
+        let Some(p) = s.held.as_mut().filter(|p| p.id == id && !p.used) else { return };
+        p.used = true;
+    }
+    perform(effect);
+    while repeats(effect) {
+        std::thread::sleep(SPACE_REPEAT);
+        if !STATE.lock().unwrap().held.as_ref().is_some_and(|p| p.id == id) {
+            return;
+        }
+        perform(effect);
+    }
 }
 
 fn drag_direction((x, y): (f64, f64)) -> Option<&'static str> {
@@ -150,8 +170,9 @@ pub fn dragged(button: u8, dx: f64, dy: f64) -> bool {
         p.moved = (p.moved.0 + dx, p.moved.1 + dy);
         match find(&p.map, "drag") {
             Some("Scroll & Navigate") => {
-                if p.used || p.moved.0.abs().max(p.moved.1.abs()) > 4.0 {
+                if p.panning || (!p.used && p.moved.0.abs().max(p.moved.1.abs()) > PAN_DISTANCE) {
                     p.used = true;
+                    p.panning = true;
                     system::scroll(dy as i32, dx as i32);
                 }
             }
