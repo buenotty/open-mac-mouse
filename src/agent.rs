@@ -26,6 +26,14 @@ struct Ivars {
     ticks: Cell<u32>,
     pointer: Cell<Option<f64>>, // what we last imposed on the system, if anything
     working: Cell<Option<bool>>,
+    program: Cell<Option<SystemTime>>, // our own file when we started
+    replaced: Cell<(Option<SystemTime>, u32)>,
+}
+
+const SETTLE_TICKS: u32 = 6; // 3 s without changes: the copy over the app is finished
+
+fn program_time() -> Option<SystemTime> {
+    std::fs::metadata(std::env::current_exe().ok()?).and_then(|m| m.modified()).ok()
 }
 
 // The window asks this file, not its own permission: only the agent's tap counts.
@@ -82,6 +90,7 @@ define_class!(
                 std::process::exit(1);
             }
             let v = self.ivars();
+            self.restart_if_replaced();
             let working = engine::working();
             if v.working.get() != Some(working) {
                 v.working.set(Some(working));
@@ -122,6 +131,39 @@ impl Delegate {
     fn push_engine(&self) {
         let v = self.ivars();
         engine::set_config(&v.config.borrow().for_app(&v.front.borrow()));
+    }
+
+    // An update copied over the app must take effect without quitting by hand.
+    fn restart_if_replaced(&self) {
+        let v = self.ivars();
+        let now = program_time();
+        if now.is_none() || now == v.program.get() {
+            return;
+        }
+        let (seen, ticks) = v.replaced.get();
+        let ticks = if seen == now { ticks + 1 } else { 0 };
+        v.replaced.set((now, ticks));
+        if ticks < SETTLE_TICKS {
+            return;
+        }
+        let window_open = v.settings.borrow_mut().as_mut().is_some_and(|c| {
+            let open = matches!(c.try_wait(), Ok(None));
+            let _ = c.kill();
+            open
+        });
+        self.set_pointer(None);
+        buttons::reset();
+        write_status(false);
+        // The login job is restarted by launchd itself after a failed exit.
+        if std::env::var("XPC_SERVICE_NAME").is_ok_and(|n| n == LOGIN_LABEL) {
+            std::process::exit(1);
+        }
+        let bundle = std::env::current_exe().ok().and_then(|p| p.ancestors().nth(3).map(PathBuf::from));
+        if let Some(bundle) = bundle {
+            let flag = if window_open { "" } else { "--args --background" };
+            let _ = Command::new("/bin/sh").arg("-c").arg(format!("sleep 1; /usr/bin/open -n \"$0\" {flag}")).arg(bundle).spawn();
+        }
+        std::process::exit(0);
     }
 
     // Only touches the system value if the user asked for it, and puts it back afterwards.
@@ -291,6 +333,7 @@ pub fn run(background: bool) {
     status.setMenu(Some(&menu));
     let _ = delegate.ivars().status.set(status);
 
+    delegate.ivars().program.set(program_time());
     system::refresh_keyboard_layout();
     delegate.apply(load());
     delegate.push_engine();
